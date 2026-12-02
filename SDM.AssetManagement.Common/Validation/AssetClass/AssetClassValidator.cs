@@ -99,8 +99,20 @@
         {
             var result = new ValidationResult();
 
-            if (newState == SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Deprecated
-                && _entityLoader.HasNonDisposedAssetsForAssetClasses(new List<string> { entity.Identifier }))
+            if (newState != SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Deprecated)
+            {
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(entity.Identifier))
+            {
+                result.AddFailReason(AssetClassValidationHandler.AssetClassValidationField.AssetClass, "Cannot check Asset Class usage without an Asset Class identifier.");
+            }
+            else if (!_entityLoader.CanQueryAssets)
+            {
+                result.AddFailReason(AssetClassValidationHandler.AssetClassValidationField.State, "Cannot check Asset Class usage because the Asset repository is unavailable.");
+            }
+            else if (_entityLoader.HasNonDisposedAssetsForAssetClasses(new List<string> { entity.Identifier }))
             {
                 result.AddFailReason(
                     AssetClassValidationHandler.AssetClassValidationField.State,

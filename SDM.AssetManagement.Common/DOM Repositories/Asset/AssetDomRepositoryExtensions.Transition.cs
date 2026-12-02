@@ -63,7 +63,7 @@
 
         // The transition returns a freshly loaded asset whose state is already the original value.
         // Re-baseline the field on the previous state so GetChanges reports previous -> new.
-        private static void MarkStateChange(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum previousState)
+        internal static void MarkStateChange(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum previousState)
         {
             var currentState = asset.State;
             if (currentState == previousState || !(asset.StateField is IDomInstanceFieldApplyChanges stateField))
@@ -77,8 +77,9 @@
         }
 
         /// <summary>
-        /// Updates fields first, then transitions state. If the transition fails, the field update remains persisted.
-        /// Prevalidates the transition against the proposed field values before updating.
+        /// Updates fields first, then transitions state. The transition path and business rules are prevalidated
+        /// against the proposed field values. Only the path is checked again after the update.
+        /// If the post-update path check or transition execution fails, the field update remains persisted.
         /// Use when you need to prepare the asset for the new state.
         /// </summary>
         /// <param name="repository">The asset repository.</param>
@@ -88,14 +89,7 @@
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
 
-            if (asset.State != newState)
-            {
-                repository.EnsureTransitionAllowedInternal(asset, newState);
-            }
-
-            var updated = repository.Update(asset);
-
-            return AssetDomRepositoryExtensions.TransitionTo(repository, updated, newState);
+            return repository.UpdateAndTransitionToInternal(asset, newState, repository.Update);
         }
 
         /// <summary>

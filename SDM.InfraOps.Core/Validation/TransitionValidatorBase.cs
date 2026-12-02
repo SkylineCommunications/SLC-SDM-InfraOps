@@ -42,10 +42,17 @@ namespace Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations
 
         /// <summary>
         /// Transition guard invoked by the repository after its own path check. Runs the business rules only
-        /// and throws when they fail.
+        /// and throws when they fail. Same-state transitions are no-ops.
         /// </summary>
         public void EnsureTransitionAllowed(T entity, TState newState)
         {
+            if (entity == null) throw new ArgumentNullException(nameof(entity));
+
+            if (EqualityComparer<TState>.Default.Equals(GetState(entity), newState))
+            {
+                return;
+            }
+
             var result = ValidateTransitionRules(entity, newState);
             if (!result.IsValid)
             {
@@ -78,7 +85,7 @@ namespace Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations
 
         /// <summary>
         /// Creates the exception thrown by <see cref="EnsureTransitionAllowed(T, TState)"/>.
-        /// Defaults to <see cref="ValidationException"/>.
+        /// Defaults to <see cref="Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Exceptions.ValidationException"/>.
         /// </summary>
         protected virtual Exception CreateTransitionException(ValidationResult result)
         {

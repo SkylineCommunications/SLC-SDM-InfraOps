@@ -94,12 +94,24 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         {
             var result = new ValidationResult();
 
-            if (newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed
-                && _entityLoader.HasChildAssets(entity.Identifier))
+            if (newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
+            {
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(entity.Identifier))
+            {
+                result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, "Cannot check child Assets without a parent Asset identifier.");
+            }
+            else if (!_entityLoader.CanQueryAssets)
+            {
+                result.AddFailReason(AssetValidationHandler.AssetValidationField.Holder, "Cannot check child Assets because the Asset repository is unavailable.");
+            }
+            else if (_entityLoader.HasChildAssets(entity.Identifier))
             {
                 result.AddFailReason(
                     AssetValidationHandler.AssetValidationField.Holder,
-                    "Asset cannot be disposed while other Assets are placed in its holders. Please remove them first.");
+                    "Asset cannot be disposed while other Assets are placed in or moving into its holders. Remove them or change their destination first.");
             }
 
             return result;

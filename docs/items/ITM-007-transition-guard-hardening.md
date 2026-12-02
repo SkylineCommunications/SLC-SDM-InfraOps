@@ -9,6 +9,7 @@
 | Assignee | Tomás Martins |
 | Created | 2026-11-25 |
 | Links | [ITM-005](ITM-005-generic-transition-validation.md), [ITM-006](ITM-006-generic-transition-validator-base.md), CAN-003 V8 |
+| Review follow-up | 304004 |
 
 ## Problem
 
@@ -33,15 +34,26 @@ A review of ITM-005/006 found these issues:
   `UpdateAndTransitionTo` calls it before `Update`, so it no longer persists half-applied changes.
 - Tests use the `BlockingTransitionValidator<T, TState>` test double.
 
+## Review follow-up (2026-12-02)
+
+- Both the base validator and the Asset repository guard reject `null` and short-circuit same-state requests. Direct transition calls also return the unchanged entity without a status write.
+- The repository owns the combined operation: it evaluates rules once, invokes the caller's middleware-backed `Update`, checks that the returned Asset and source state match what was validated, then rechecks the path and executes privately. No public hook accepts a skip-validation flag.
+- `ValidateTransition` and the repositories use the same transition dictionaries. Asset `ValidateTransitionPath` uses `GetTransitionPath`; Asset Class uses `IsTransitionAllowed`.
+- Exception types remain intentionally distinct: invalid repository path `InvalidOperationException`, Asset path/rule `AssetTransitionValidationException`, and Asset Class rule `ValidationException`.
+- Raw repositories without a validator reject real transitions; raw CRUD and same-state no-ops are unchanged. Supported helpers create fresh repositories and assign validators before wrapping.
+- Tests cover one rule invocation, preserved update validation and state tracking, direct same-state calls, missing validator wiring, and state-pair path parity.
+
+Verification: `dotnet build .\SLC-SDM-InfraOps.slnx --no-restore` succeeded. `dotnet test .\SLC-SDM-InfraOps.slnx --no-build --no-restore` reported 2,547 passed, 12 skipped, 0 failed.
+
 ## Acceptance criteria
 
 1. Any entity can opt in by:
    - deriving its validator from `TransitionValidatorBase<T, TState>`;
-   - adding an internal `TransitionValidator` property to its repository and checking it before every write;
+   - adding an internal `TransitionValidator` property to its repository and requiring it for real transitions;
    - assigning the property in the API helper.
 2. When a rule fails, `TransitionTo` does not change the state. This applies to both Asset and Asset Class.
 3. When a rule fails, `UpdateAndTransitionTo` persists neither the edit nor the state change.
-4. A raw repository with no validator attached behaves as before.
+4. A raw repository with no validator attached can perform CRUD and same-state no-ops but cannot change state.
 5. `dotnet build` and `dotnet test` on `SLC-SDM-InfraOps.slnx` are green.
 
 ## Out of scope

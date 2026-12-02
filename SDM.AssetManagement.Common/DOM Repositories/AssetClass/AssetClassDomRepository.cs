@@ -18,7 +18,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
     internal partial class AssetClassDomRepository : IAssetClassRepository
     {
-        // Optional: null keeps raw repositories used for system writes unvalidated (CAN-003 V8).
         internal TransitionValidatorBase<AssetClass, SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum> TransitionValidator { get; set; }
 
         public AssetClass TransitionTo(
@@ -40,7 +39,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
                 throw new InvalidOperationException($"State transition from {assetClass.State} to {newState} is not allowed.");
             }
 
-            TransitionValidator?.EnsureTransitionAllowed(assetClass, newState);
+            var validator = TransitionValidator ?? throw new InvalidOperationException("No transition validator is configured for the Asset Class repository.");
+            validator.EnsureTransitionAllowed(assetClass, newState);
 
             return ExecuteStateTransition(assetClass, newState);
         }
