@@ -12,10 +12,20 @@
 
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.SDM.InfraOps.Core.ApiReferences;
     using Skyline.DataMiner.Solutions.PeopleAndOrganizations.API;
+    using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Exceptions;
+    using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
+
+    using BlockedAssetValidator = SDM.AssetManagement.Tests.Setup.BlockingTransitionValidator<
+        Skyline.DataMiner.SDM.AssetManagement.Models.Asset,
+        SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum>;
+    using CountingAssetValidator = SDM.AssetManagement.Tests.Setup.CountingTransitionValidator<
+        Skyline.DataMiner.SDM.AssetManagement.Models.Asset,
+        SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum>;
 
     [TestClass]
     public class AssetDomRepositoryTransitionTests
@@ -259,6 +269,184 @@
                 AssetExposers.Identifier.Equal(asset.Identifier)).Single();
             reread.Name.Should().Be(originalName);
             reread.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+        }
+
+        [TestMethod]
+        public void TransitionTo_WhenTransitionRuleFails_ShouldNotTransition()
+        {
+            var asset = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            var repository = CreateBlockedRepository();
+
+            Action act = () => repository.TransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            act.Should().Throw<ValidationException>().WithMessage($"*{BlockedAssetValidator.Reason}*");
+            var reread = _helper.AssetManagement.Assets.Read(
+                AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            reread.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_WhenTransitionRuleFails_DoesNotPersistEdit()
+        {
+            var asset = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            var originalName = asset.Name;
+            asset.Name = "Renamed " + Guid.NewGuid();
+            var repository = CreateBlockedRepository();
+
+            Action act = () => repository.UpdateAndTransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            act.Should().Throw<ValidationException>().WithMessage($"*{BlockedAssetValidator.Reason}*");
+            var reread = _helper.AssetManagement.Assets.Read(
+                AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            reread.Name.Should().Be(originalName);
+            reread.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_ShouldRunTransitionRulesOnce()
+        {
+            var asset = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset.Name = "Renamed " + Guid.NewGuid();
+            var validator = new CountingAssetValidator(a => a.State);
+            var repository = new AssetDomRepository(_helper.Connection)
+            {
+                TransitionValidator = validator,
+            };
+
+            var transitioned = repository.UpdateAndTransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            validator.RuleCallCount.Should().Be(1);
+            transitioned.Name.Should().Be(asset.Name);
+            transitioned.GetChanges().Should().ContainSingle().Which.FieldName.Should().Be(nameof(Asset.State));
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_InvalidFieldUpdate_ShouldNotTransition()
+        {
+            var asset = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            var originalName = asset.Name;
+            asset.Name = " ";
+
+            Action act = () => _helper.AssetManagement.Assets.UpdateAndTransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            act.Should().Throw<ValidationException>();
+            var stored = _helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            stored.Name.Should().Be(originalName);
+            stored.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
+        [TestMethod]
+        public void RepositoryTransitionHooks_SameState_ShouldReturnWithoutAValidator()
+        {
+            var repository = new AssetDomRepository(_helper.Connection);
+            var asset = new Asset { State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed };
+
+            Action validate = () => repository.EnsureTransitionAllowedInternal(asset, asset.State);
+            validate.Should().NotThrow();
+            repository.TransitionToInternal(asset, asset.State).Should().BeSameAs(asset);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_WithoutValidator_ShouldNotPersistEdit()
+        {
+            var repository = new AssetDomRepository(_helper.Connection);
+            var asset = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            var originalName = asset.Name;
+            asset.Name = "Renamed " + Guid.NewGuid();
+
+            Action act = () => repository.UpdateAndTransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*No transition validator*");
+            repository.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single().Name.Should().Be(originalName);
+        }
+
+        [TestMethod]
+        public void TransitionValidator_EnsureTransitionAllowed_SameStateOrNull_ShouldNotRunRules()
+        {
+            var validator = new BlockedAssetValidator(a => a.State);
+            var asset = new Asset { State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed };
+
+            Action sameState = () => validator.EnsureTransitionAllowed(asset, asset.State);
+            sameState.Should().NotThrow();
+
+            Action nullEntity = () => validator.EnsureTransitionAllowed(
+                null, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+            nullEntity.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("entity");
+        }
+
+        [TestMethod]
+        public void TransitionTo_Disposed_WhenChildInHolder_ShouldThrowAndNotTransition()
+        {
+            var parent = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+            AttachChild(parent);
+
+            Action act = () => _helper.AssetManagement.Assets.TransitionTo(
+                parent, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*cannot be disposed*");
+            _helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(parent.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+            _helper.AssetManagement.AssetValidator
+                .ValidateTransition(parent, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
+                .IsValid.Should().BeFalse();
+        }
+
+        [TestMethod]
+        public void TransitionTo_Disposed_WhenChildIsIncoming_ShouldThrowAndNotTransition()
+        {
+            var parent = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+            var child = new Asset
+            {
+                Name = "Incoming child " + Guid.NewGuid(),
+                AssetID = Guid.NewGuid().ToString(),
+                AssetClassId = new SdmObjectReference<AssetClass>(_assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+            };
+            child.DestinationLocation.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            child.DestinationLocation.HolderNumber = 1;
+            child = new AssetDomRepository(_helper.Connection).Create(child);
+            _helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(child.Identifier)).Single()
+                .DestinationLocation.ParentAsset.Should().BeEquivalentTo(new SdmObjectReference<Asset>(parent.Identifier));
+
+            Action act = () => _helper.AssetManagement.Assets.TransitionTo(
+                parent, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*cannot be disposed*");
+            _helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(parent.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+        }
+
+        [TestMethod]
+        public void TransitionTo_Disposed_WithoutChildren_ShouldPersist()
+        {
+            var parent = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            var result = _helper.AssetManagement.Assets.TransitionTo(
+                parent, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            result.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+        }
+
+        private void AttachChild(Asset parent)
+        {
+            var child = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            child.Location.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            child.Location.HolderNumber = 1;
+
+            // Raw repository: skips placement validation, which would require a parent with holders.
+            new AssetDomRepository(_helper.Connection).Update(new[] { child });
+        }
+
+        private IAssetRepository CreateBlockedRepository()
+        {
+            var repository = new AssetDomRepository(_helper.Connection);
+            repository.TransitionValidator = new BlockedAssetValidator(a => a.State);
+            return repository;
         }
 
         [TestMethod]

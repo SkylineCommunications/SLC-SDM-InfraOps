@@ -72,9 +72,19 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
             for (int i = 0; i < deviceTypes.Count; i++)
             {
-                if (!string.IsNullOrWhiteSpace(deviceTypes[i].Identifier)
-                    && assetClassIdsByDeviceType.TryGetValue(deviceTypes[i].Identifier, out var assetClassIds)
-                    && _entityLoader.HasNonDisposedAssetsForAssetClasses(assetClassIds))
+                if (string.IsNullOrWhiteSpace(deviceTypes[i].Identifier)
+                    || !assetClassIdsByDeviceType.TryGetValue(deviceTypes[i].Identifier, out var assetClassIds))
+                {
+                    continue;
+                }
+
+                if (!_entityLoader.CanQueryAssets)
+                {
+                    results[i].AddFailReason(
+                        DeviceTypeValidationHandler.DeviceTypeValidationField.Asset,
+                        "Cannot check Device Type usage because the Asset repository is unavailable.");
+                }
+                else if (_entityLoader.HasNonDisposedAssetsForAssetClasses(assetClassIds))
                 {
                     results[i].AddFailReason(
                         DeviceTypeValidationHandler.DeviceTypeValidationField.Asset,

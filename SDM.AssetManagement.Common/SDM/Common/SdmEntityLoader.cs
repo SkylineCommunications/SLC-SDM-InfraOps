@@ -29,6 +29,8 @@ namespace Skyline.DataMiner.SDM.Common.Services
         private readonly IAssetManagementApiHelper assetManagerApiHelper;
         private readonly IFacilityManagementApiHelper facilityManagerApiHelper;
 
+        internal bool CanQueryAssets => assetManagerApiHelper?.Assets != null;
+
         public SdmEntityLoader(
             IAssetManagementApiHelper assetManagerApiHelper = null,
             IFacilityManagementApiHelper facilityManagerApiHelper = null)
@@ -550,14 +552,16 @@ namespace Skyline.DataMiner.SDM.Common.Services
         /// Determines whether any asset belonging to the given asset classes is not in the 'Disposed' state.
         /// Counts in big-OR batches and short-circuits on the first batch with a match, without loading entities.
         /// </summary>
+        /// <exception cref="InvalidOperationException">The Asset repository is unavailable.</exception>
         public bool HasNonDisposedAssetsForAssetClasses(List<string> assetClassIds)
         {
-            if (assetManagerApiHelper?.Assets == null || assetClassIds == null || !assetClassIds.Any())
+            if (assetClassIds == null || !assetClassIds.Any())
             {
                 return false;
             }
 
-            return assetManagerApiHelper.Assets.HasAnyBigOrFilter(
+            var assets = assetManagerApiHelper?.Assets ?? throw new InvalidOperationException("The Asset repository is unavailable.");
+            return assets.HasAnyBigOrFilter(
                 assetClassIds,
                 id => AssetExposers.AssetClass.Equal(new SdmObjectReference<AssetClass>(id)),
                 batchFilter => batchFilter.AND(AssetExposers.State.NotEqual(SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)));
@@ -961,6 +965,26 @@ namespace Skyline.DataMiner.SDM.Common.Services
             {
                 throw new InvalidOperationException($"Failed to find assets in rack: {ex.Message}", ex);
             }
+        }
+
+        /// <summary>
+        /// Determines whether any asset is currently placed in, or moving into, a holder of the given parent asset.
+        /// Counts without loading entities.
+        /// </summary>
+        /// <exception cref="ArgumentException">A parent Asset identifier was not provided.</exception>
+        /// <exception cref="InvalidOperationException">The Asset repository is unavailable.</exception>
+        public bool HasChildAssets(string parentAssetIdentifier)
+        {
+            if (string.IsNullOrWhiteSpace(parentAssetIdentifier))
+            {
+                throw new ArgumentException("A parent Asset identifier is required.", nameof(parentAssetIdentifier));
+            }
+
+            var assets = assetManagerApiHelper?.Assets ?? throw new InvalidOperationException("The Asset repository is unavailable.");
+            var parentReference = new SdmObjectReference<Asset>(parentAssetIdentifier);
+            return assets.Count(
+                AssetExposers.Location.ParentAsset.Equal(parentReference)
+                    .OR(AssetExposers.DestinationLocation.ParentAsset.Equal(parentReference))) > 0;
         }
 
         /// <summary>
