@@ -7,6 +7,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
     using Skyline.DataMiner.Net.Apps.DataMinerObjectModel;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Extensions;
+    using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
     [AllowSdmMiddleware]
     public interface IAssetRepository : IBulkRepository<Asset>
@@ -18,22 +19,85 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         Asset TransitionToInternal(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState);
+
+        /// <summary>
+        /// Validates a transition without performing any writes. A request to stay in the current state is a no-op.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        void EnsureTransitionAllowedInternal(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState);
+
+        /// <summary>
+        /// Infrastructure hook for <c>UpdateAndTransitionTo</c>. Validates before calling the middleware-backed
+        /// update and checks the updated asset's path before executing the transition.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        Asset UpdateAndTransitionToInternal(
+            Asset asset,
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState,
+            Func<Asset, Asset> update);
     }
 
     internal partial class AssetDomRepository : IAssetRepository
     {
+        internal TransitionValidatorBase<Asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> TransitionValidator { get; set; }
+
         public Asset TransitionToInternal(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
+        {
+            EnsureTransitionAllowedInternal(asset, newState);
+
+            return asset.State == newState ? asset : ExecuteStateTransition(asset, newState);
+        }
+
+        public Asset UpdateAndTransitionToInternal(
+            Asset asset,
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState,
+            Func<Asset, Asset> update)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+
+            EnsureTransitionAllowedInternal(asset, newState);
+
+            var identifier = asset.Identifier;
+            var previousState = asset.State;
+            var updated = update(asset) ?? throw new InvalidOperationException("The update did not return an Asset.");
+            if (previousState == newState)
+            {
+                return updated;
+            }
+
+            if (!String.Equals(updated.Identifier, identifier, StringComparison.OrdinalIgnoreCase) || updated.State != previousState)
+            {
+                throw new InvalidOperationException("The update returned a different Asset or source state than was validated.");
+            }
+
+            EnsureTransitionPathAllowed(updated, newState);
+            var transitioned = ExecuteStateTransition(updated, newState);
+            AssetDomRepositoryExtensions.MarkStateChange(transitioned, previousState);
+            return transitioned;
+        }
+
+        public void EnsureTransitionAllowedInternal(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
 
+            if (asset.State == newState)
+            {
+                return;
+            }
+
+            EnsureTransitionPathAllowed(asset, newState);
+            var validator = TransitionValidator ?? throw new InvalidOperationException("No transition validator is configured for the Asset repository.");
+            validator.EnsureTransitionAllowed(asset, newState);
+        }
+
+        private static void EnsureTransitionPathAllowed(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
+        {
             if (!StateMachine.IsTransitionAllowed(asset.State, newState))
             {
                 throw new InvalidOperationException($"State transition from {asset.State} to {newState} is not allowed.");
             }
 
             asset.ValidateTransitionPath(newState);
-
-            return ExecuteStateTransition(asset, newState);
         }
 
         private Asset ExecuteStateTransition(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum toState)
