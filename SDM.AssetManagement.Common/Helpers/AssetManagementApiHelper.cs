@@ -76,8 +76,8 @@ public class AssetManagementApiHelper : IAssetManagementApiHelper
         _appSettingsValidator = new AssetManagerAppSettingsValidator();
         _historyValidator = new HistoryValidator();
 
-        assetRepository.TransitionGuard = _assetValidator.EnsureTransitionAllowed;
-        assetClassRepository.TransitionGuard = _assetClassValidator.EnsureTransitionAllowed;
+        assetRepository.TransitionValidator = _assetValidator;
+        assetClassRepository.TransitionValidator = _assetClassValidator;
 
         // Wrap with middleware
         Assets = assetRepository

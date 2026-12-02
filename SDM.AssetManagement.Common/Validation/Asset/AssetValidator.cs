@@ -16,7 +16,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     /// <summary>
     /// Public validator service for Asset validation with comprehensive error handling.
     /// </summary>
-    public class AssetValidator : ValidatorBase<Asset>
+    public class AssetValidator : TransitionValidatorBase<Asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum>
     {
         private readonly SdmEntityLoader _entityLoader;
         private readonly AssetValidationCore _validationCore;
@@ -79,6 +79,48 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var result = new ValidationResult();
             result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, "Asset cannot be null.");
             return result;
+        }
+
+        protected override SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum GetState(Asset entity)
+        {
+            return entity.State;
+        }
+
+        protected override ValidationResult ValidateTransitionPath(Asset entity, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
+        {
+            return AssetTransitionValidator.ValidatePath(entity, newState);
+        }
+
+        protected override ValidationResult ValidateTransitionRules(Asset entity, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
+        {
+            var result = new ValidationResult();
+
+            if (newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
+            {
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(entity.Identifier))
+            {
+                result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, "Cannot check child Assets without a parent Asset identifier.");
+            }
+            else if (!_entityLoader.CanQueryAssets)
+            {
+                result.AddFailReason(AssetValidationHandler.AssetValidationField.Holder, "Cannot check child Assets because the Asset repository is unavailable.");
+            }
+            else if (_entityLoader.HasChildAssets(entity.Identifier))
+            {
+                result.AddFailReason(
+                    AssetValidationHandler.AssetValidationField.Holder,
+                    "Asset cannot be disposed while other Assets are placed in or moving into its holders. Remove them or change their destination first.");
+            }
+
+            return result;
+        }
+
+        protected override Exception CreateTransitionException(ValidationResult result)
+        {
+            return new AssetTransitionValidationException(result);
         }
 
         protected override List<ValidationResult> ValidateBulkNoDatabaseBusinessRules(List<Asset> entities)

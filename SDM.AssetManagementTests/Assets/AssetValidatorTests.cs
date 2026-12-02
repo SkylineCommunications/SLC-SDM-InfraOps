@@ -14,6 +14,7 @@
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.AssetManagement.Validation;
+    using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.SDM.InfraOps.Core.ApiReferences;
     using Skyline.DataMiner.Solutions.PeopleAndOrganizations.API;
@@ -1147,6 +1148,93 @@
                 SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
 
             result.IsValid.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void ValidateTransition_InvalidPath_ShouldReturnInvalid()
+        {
+            var asset = new Asset
+            {
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed,
+            };
+
+            var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
+                asset,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            result.IsValid.Should().BeFalse();
+            result.GetCombinedFailureReasons(Environment.NewLine).Should().Contain("is not allowed");
+        }
+
+        [TestMethod]
+        public void ValidateTransition_ValidPath_ShouldReturnValid()
+        {
+            var asset = new Asset
+            {
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available,
+            };
+
+            var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
+                asset,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.BuildPlanReady);
+
+            result.IsValid.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void ValidateTransition_AllStatePairs_ShouldMatchPathValidator()
+        {
+            var states = Enum.GetValues(typeof(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum))
+                .Cast<SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum>();
+
+            foreach (var from in states)
+            {
+                foreach (var to in states)
+                {
+                    var asset = new Asset
+                    {
+                        Identifier = Guid.NewGuid().ToString(),
+                        State = from,
+                    };
+
+                    var pathResult = AssetTransitionValidator.ValidatePath(asset, to);
+                    var expected = from == to || (StateMachine.IsTransitionAllowed(from, to) && pathResult.IsValid);
+
+                    Helper.AssetManagement.AssetValidator.ValidateTransition(asset, to).IsValid
+                        .Should().Be(expected, $"path validation for {from} -> {to}");
+                }
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow(null, "parent Asset identifier")]
+        [DataRow(" ", "parent Asset identifier")]
+        [DataRow("4edeab76-ff02-4c54-baed-f26ef4b1f377", "Asset repository is unavailable")]
+        public void ValidateTransition_MissingChildQueryContext_ShouldExplainWhy(string identifier, string reason)
+        {
+            var assetValidator = new AssetValidator(new SdmEntityLoader());
+            var assetResult = assetValidator.ValidateTransition(
+                new Asset
+                {
+                    Identifier = identifier,
+                    State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable,
+                },
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+            assetResult.IsValid.Should().BeFalse();
+            assetResult.GetCombinedFailureReasons(Environment.NewLine).Should().Contain(reason);
+        }
+
+        [TestMethod]
+        public void HasChildAssets_ShouldDistinguishMissingContextFromNoMatches()
+        {
+            var loader = new SdmEntityLoader();
+            var identifier = Guid.NewGuid().ToString();
+            Action missingIdentifier = () => loader.HasChildAssets(null!);
+            Action missingRepository = () => loader.HasChildAssets(identifier);
+
+            missingIdentifier.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("parentAssetIdentifier");
+            missingRepository.Should().Throw<InvalidOperationException>().WithMessage("*Asset repository is unavailable*");
+            Helper.CreateEntityLoader().HasChildAssets(identifier).Should().BeFalse();
         }
 
         [TestMethod]

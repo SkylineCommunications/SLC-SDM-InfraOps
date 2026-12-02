@@ -8,6 +8,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
     using Skyline.DataMiner.Net.Apps.DataMinerObjectModel;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
     [AllowSdmMiddleware]
     public interface IAssetClassRepository : IBulkRepository<AssetClass>
@@ -17,10 +18,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
     internal partial class AssetClassDomRepository : IAssetClassRepository
     {
-        /// <summary>
-        /// Optional business-rule check run before a state transition executes (e.g. Deprecated while in use).
-        /// </summary>
-        internal Action<AssetClass, SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum> TransitionGuard { get; set; }
+        internal TransitionValidatorBase<AssetClass, SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum> TransitionValidator { get; set; }
 
         public AssetClass TransitionTo(
             AssetClass assetClass,
@@ -41,7 +39,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
                 throw new InvalidOperationException($"State transition from {assetClass.State} to {newState} is not allowed.");
             }
 
-            TransitionGuard?.Invoke(assetClass, newState);
+            var validator = TransitionValidator ?? throw new InvalidOperationException("No transition validator is configured for the Asset Class repository.");
+            validator.EnsureTransitionAllowed(assetClass, newState);
 
             return ExecuteStateTransition(assetClass, newState);
         }
