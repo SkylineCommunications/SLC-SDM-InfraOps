@@ -2437,7 +2437,7 @@
                 SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
 
             act.Should().Throw<AssetTransitionValidationException>()
-                .Which.ValidationResult.FailureReasons.Values.Should().Contain(v => v.Contains("Shelf still holds child assets"));
+                .Which.ValidationResult.FailureReasons.Values.Should().Contain(v => v.Contains("Asset cannot be disposed"));
         }
 
         [TestMethod]
@@ -2451,21 +2451,22 @@
                 SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
 
             result.IsValid.Should().BeFalse();
-            result.GetCombinedFailureReasons(";").Should().Contain("Shelf still holds child assets");
+            result.GetCombinedFailureReasons(";").Should().Contain("Asset cannot be disposed");
         }
 
         [TestMethod]
-        public void ValidateTransition_InvalidPath_ShouldReturnInvalid()
+        public void ValidateTransition_NotAvailable_ShelfWithChildren_ShouldReturnInvalid()
         {
             var shelf = CreateShelf(CreateShelfClass(2), 1);
-            shelf.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed;
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-NOTAVAILABLE-CHILD", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+            shelf.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available;
 
             var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
                 shelf,
-                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
 
             result.IsValid.Should().BeFalse();
-            result.GetCombinedFailureReasons(";").Should().Contain("is not allowed");
+            result.GetCombinedFailureReasons(";").Should().Contain("Shelf still holds child assets");
         }
 
         [TestMethod]

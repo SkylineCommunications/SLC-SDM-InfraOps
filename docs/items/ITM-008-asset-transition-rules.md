@@ -48,6 +48,12 @@ The transition guard from ITM-005/006/007 had no rules. Two transitions need a d
 
 Full solution build and test results are recorded in [ITM-007](ITM-007-transition-guard-hardening.md#review-follow-up-2026-12-02).
 
+## Shelf branch merge follow-up (304004)
+
+**Status: Done.** Both validators use the shared transition flow. A Shelf with a placed child still cannot transition to `NotAvailable`; the general disposal rule covers placed and incoming children for all assets, including Shelves.
+
+Verification: `dotnet build .\SLC-SDM-InfraOps.slnx --no-restore` succeeded. `dotnet test .\SLC-SDM-InfraOps.slnx --no-build --no-restore` reported 2,585 passed, 12 skipped, 0 failed.
+
 ## Out of scope
 
-- Rules for other target states or other entities.
+- New rules for other target states or other entities.

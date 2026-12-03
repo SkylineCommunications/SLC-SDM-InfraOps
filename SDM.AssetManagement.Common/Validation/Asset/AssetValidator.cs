@@ -95,6 +95,16 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         {
             var result = new ValidationResult();
 
+            if (newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable)
+            {
+                if (GetShelvesWithChildren(new List<Asset> { entity }, new HashSet<string>()).Contains(entity.Identifier ?? string.Empty))
+                {
+                    result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, ShelfHasChildrenMessage);
+                }
+
+                return result;
+            }
+
             if (newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
             {
                 return result;
@@ -212,51 +222,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             return results;
-        }
-
-        /// <summary>
-        /// Validates a state transition without executing it: the state machine path, the state-entry
-        /// requirements and the business rules (e.g. a Shelf that still holds child assets).
-        /// Use it to check a transition up front, the same way Validate is used before an Update.
-        /// </summary>
-        public ValidationResult ValidateTransition(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
-        {
-            var result = AssetTransitionValidator.ValidatePath(asset, newState);
-            if (!result.IsValid || asset.State == newState)
-            {
-                return result;
-            }
-
-            result.AddFrom(ValidateTransitionRules(asset, newState));
-            return result;
-        }
-
-        internal void EnsureTransitionAllowed(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
-        {
-            var result = ValidateTransitionRules(asset, newState);
-            if (!result.IsValid)
-            {
-                throw new AssetTransitionValidationException(result);
-            }
-        }
-
-        private ValidationResult ValidateTransitionRules(Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
-        {
-            var result = new ValidationResult();
-
-            if (asset == null
-                || (newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable
-                    && newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed))
-            {
-                return result;
-            }
-
-            if (GetShelvesWithChildren(new List<Asset> { asset }, new HashSet<string>()).Contains(asset.Identifier ?? string.Empty))
-            {
-                result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, ShelfHasChildrenMessage);
-            }
-
-            return result;
         }
 
         private const string ShelfHasChildrenMessage = "Shelf still holds child assets. Remove them first.";
