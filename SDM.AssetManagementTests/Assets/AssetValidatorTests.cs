@@ -2237,6 +2237,43 @@
         }
 
         [TestMethod]
+        public void Update_ShelfAssetAndClassCannotIntroduceDuplicateSlotNumbers()
+        {
+            var shelfClass = CreateShelfClass(2);
+            var shelf = CreateShelf(shelfClass, 1);
+            shelfClass.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card });
+            shelfClass.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan });
+            shelf.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan });
+
+            Action updateAsset = () => Helper.AssetManagement.Assets.Update(shelf);
+            Action updateClass = () => Helper.AssetManagement.AssetClasses.Update(shelfClass);
+            updateAsset.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+            updateClass.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+        }
+
+        [TestMethod]
+        public void ShelfPlacement_ReportsLegacyDuplicateAndCountsThatSlotOnlyOnce()
+        {
+            var holders = new[]
+            {
+                new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card },
+                new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan },
+                new AssetHolder { SlotNumber = 2 },
+            };
+            var placement = new Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement(holders, new long?[] { 1, 1, 9 });
+
+            placement.TotalSlots.Should().Be(2);
+            placement.OccupiedSlots.Should().Be(1);
+            placement.AvailableSlots.Should().Equal(2L);
+            placement.CountOccupiedAfterPlacement(new long?[] { 1 }, 1).Should().Be(1);
+            placement.GetMoveProblem(1, 2, null, true).Should().Contain("already occupied");
+            placement.GetMoveProblem(2, 2, null, false).Should().BeNull();
+            placement.GetMoveProblem(2, 2, 3, false).Should().Contain("too tall");
+            Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement.DuplicateSlotNumbers(holders).Should().Equal(1L);
+            Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement.FindNewDuplicate(holders, holders).Should().BeNull();
+        }
+
+        [TestMethod]
         public void Create_UnderShelf_WithAnyOrNoHierarchyRole_ShouldPass()
         {
             var shelf = CreateShelf(CreateShelfClass(2), 1, 2);

@@ -534,6 +534,20 @@
                 validations.Add(AssetClassValidationHandler.ValidateAssetClassHolders(assetClass));
             }
 
+            if (assetClass.ShouldValidateAny(assetClass.HoldersField, assetClass.DeviceTypeIdField)
+                && ShelfPlacement.DuplicateSlotNumbers(assetClass.Holders).Any()
+                && _entityLoader.LoadDeviceType(assetClass.DeviceTypeId)?.HierarchyInfo?.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf)
+            {
+                bool wasShelf = _entityLoader.LoadDeviceType(assetClass.DeviceTypeIdField.OriginalValue)?.HierarchyInfo?.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf;
+                var duplicate = ShelfPlacement.FindNewDuplicate(assetClass.Holders, wasShelf ? assetClass.HoldersField.OriginalValue : null);
+                if (duplicate.HasValue)
+                {
+                    var result = new ValidationResult();
+                    result.AddFailReason(AssetClassValidationHandler.AssetClassValidationField.HolderSlotNumber, $"Shelf holders must have distinct slot numbers. Slot '{duplicate}' is duplicated.");
+                    validations.Add(result);
+                }
+            }
+
             return validations.MergeAll();
         }
 

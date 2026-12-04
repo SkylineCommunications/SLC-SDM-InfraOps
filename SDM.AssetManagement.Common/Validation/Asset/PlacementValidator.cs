@@ -373,7 +373,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
             var childHeight = ResolveClassInfo(asset, context).AssetClass?.HeightU;
             var shelfHeight = ResolveClassInfo(parentAsset, context).AssetClass?.HeightU;
-            if (childHeight > 0 && shelfHeight > 0 && childHeight > shelfHeight)
+            if (!ShelfPlacement.Fits(shelfHeight, childHeight))
             {
                 result.AddFailReason(AssetValidationField.AssetClass,
                     $"Asset Class Height ({childHeight}U) cannot exceed the Height of the parent Shelf ({shelfHeight}U).");

@@ -270,6 +270,22 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 validations.Add(AssetValidationHandler.ValidateAssetHolders(asset));
             }
 
+            if (asset.ShouldValidateAny(asset.HoldersField, asset.AssetClassIdField)
+                && ShelfPlacement.DuplicateSlotNumbers(asset.Holders).Any()
+                && _entityLoader.LoadDeviceTypeFromAsset(asset)?.HierarchyInfo?.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf)
+            {
+                var originalClass = _entityLoader.LoadAssetClass(asset.AssetClassIdField.OriginalValue);
+                bool wasShelf = originalClass != null
+                    && _entityLoader.LoadDeviceType(originalClass.DeviceTypeId)?.HierarchyInfo?.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf;
+                var duplicate = ShelfPlacement.FindNewDuplicate(asset.Holders, wasShelf ? asset.HoldersField.OriginalValue : null);
+                if (duplicate.HasValue)
+                {
+                    var result = new ValidationResult();
+                    result.AddFailReason(AssetValidationField.Holder, $"Shelf holders must have distinct slot numbers. Slot '{duplicate}' is duplicated.");
+                    validations.Add(result);
+                }
+            }
+
             if (asset.ShouldValidate(asset.ElementsField))
             {
                 validations.Add(AssetValidationHandler.ValidateAssetElements(asset));
