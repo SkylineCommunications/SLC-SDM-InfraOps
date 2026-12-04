@@ -8,6 +8,8 @@
     using SDM.AssetManagement.Tests.Setup;
     using SharedCommonLibrary.AssetManagement.State_Management;
     using SharedMappers.DomIds;
+    using Skyline.DataMiner.Net.Apps.DataMinerObjectModel;
+    using Skyline.DataMiner.Net.Sections;
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
@@ -2252,6 +2254,33 @@
         }
 
         [TestMethod]
+        public void Update_LegacyShelfDuplicateSlots_AllowsLabelEditButNotAnotherDuplicate()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1, 2);
+            var dom = new DomHelper(((TestApiHelper)Helper).Connection.HandleMessages, SlcAsset_Management.ModuleId);
+            var filter = DomInstanceExposers.Id.Equal(Guid.Parse(shelf.Identifier));
+            var instance = dom.DomInstances.Read(filter).Single();
+            var slot = instance.Sections.Single(section =>
+                section.SectionDefinitionID.Equals(AssetDomMapper.Holders.SectionDefinitionId)
+                && section.GetValue<long>(AssetDomMapper.Holders.SlotNumber).Value == 2);
+            slot.AddOrUpdateValue<long>(AssetDomMapper.Holders.SlotNumber, 1);
+            slot.AddOrUpdateValue<string>(AssetDomMapper.Holders.HierarchyRole,
+                SlcAsset_Management.Enums.Hierarchyrole.ToValue(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan));
+            dom.DomInstances.Update(instance);
+
+            var legacy = Helper.AssetManagement.Assets.ReadByIdentifier(shelf.Identifier);
+            legacy.Holders.Single(holder => holder.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Fan).Label = "Rear bay";
+            Helper.AssetManagement.Assets.Update(legacy);
+            legacy = Helper.AssetManagement.Assets.ReadByIdentifier(shelf.Identifier);
+            ShelfPlacement.DuplicateSlotNumbers(legacy.Holders).Should().Equal(1L);
+            legacy.Holders.Should().Contain(holder => holder.Label == "Rear bay");
+
+            legacy.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card });
+            Action act = () => Helper.AssetManagement.Assets.Update(legacy);
+            act.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+        }
+
+        [TestMethod]
         public void ShelfPlacement_ReportsLegacyDuplicateAndCountsThatSlotOnlyOnce()
         {
             var holders = new[]
@@ -2413,6 +2442,34 @@
                 NewInTransitAsset("SHELF-DEST", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan), shelf, 1));
 
             act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_AllowsTwentyAncestorsButRejectsTwentyOne()
+        {
+            var shelfClass = CreateShelfClass(1);
+            var parent = CreateShelf(shelfClass, 1);
+            for (int i = 1; i <= 20; i++)
+            {
+                parent = Helper.AssetManagement.Assets.Create(WithHolders(NewChildAsset($"SHELF-DEPTH-{i}", shelfClass, parent, 1), 1));
+            }
+
+            Action act = () => Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-DEPTH-21", shelfClass, parent, 1));
+            act.Should().Throw<Exception>().WithMessage("*deeper than 20 levels*");
+        }
+
+        [TestMethod]
+        public void Create_InTransitToSameShelfSlot_AllowsOverlappingPlansWithoutReservingSlot()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var first = Helper.AssetManagement.Assets.Create(NewInTransitAsset("SHELF-PLAN-FIRST", cardClass, shelf, 1));
+            var second = Helper.AssetManagement.Assets.Create(NewInTransitAsset("SHELF-PLAN-SECOND", cardClass, shelf, 1));
+            var placed = Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-PLACED", cardClass, shelf, 1));
+
+            first.DestinationLocation.HolderNumber.Should().Be(1);
+            second.DestinationLocation.HolderNumber.Should().Be(1);
+            placed.Location.HolderNumber.Should().Be(1);
         }
 
         [TestMethod]
