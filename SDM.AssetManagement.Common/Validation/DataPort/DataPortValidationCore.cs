@@ -171,18 +171,19 @@
         /// Validates multiple DataPorts for a single Asset (bulk optimization).
         /// All ports must belong to the specified asset.
         /// </summary>
+        /// <param name="portsToValidate">Incoming ports for the asset.</param>
+        /// <param name="asset">The asset the ports belong to.</param>
+        /// <param name="existingPortsOutsideBatch">Stored ports for the asset, excluding ports in the incoming batch.</param>
         /// <exception cref="ArgumentException">Thrown when ports don't belong to the asset.</exception>
-        public Dictionary<string, ValidationResult> ValidateDataPortsForAsset(List<DataPort> dataPorts, List<DataPort> portsToValidate, Asset asset)
+        public Dictionary<string, ValidationResult> ValidateDataPortsForAsset(List<DataPort> portsToValidate, Asset asset, IEnumerable<DataPort> existingPortsOutsideBatch)
         {
-            var dataPortIdentifiers = dataPorts.Select(p => p.Identifier).ToHashSet();
-
             return PortBulkValidationHelper.ValidatePortsForAsset(
                 portsToValidate,
                 asset,
                 "DataPorts",
                 p => p.Identifier,
                 p => p.Asset.Identifier,
-                a => _entityLoader.LoadDataPorts(a).Where(p => !dataPortIdentifiers.Contains(p.Identifier)),
+                existingPortsOutsideBatch,
                 ValidateDataPortCollection);
         }
 

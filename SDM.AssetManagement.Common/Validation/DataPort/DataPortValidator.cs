@@ -139,32 +139,50 @@
 
             var assetMap = _entityLoader.GetAssetsByDomIds(distinctAssetIds)
                 .ToDictionary(a => a.Identifier);
+            var batchPortIds = dataPorts.Select(port => port.Identifier).ToHashSet();
+            var existingPortsByAsset = _entityLoader.GetDataPortsByAssetIds(assetMap.Keys.ToList())
+                .Where(port => !batchPortIds.Contains(port.Identifier))
+                .ToLookup(port => port.Asset.Identifier);
 
             var portsByAsset = dataPorts
                 .Where(p => !string.IsNullOrWhiteSpace(p.Asset.Identifier))
                 .GroupBy(p => p.Asset.Identifier);
 
-            foreach (var group in portsByAsset)
+            foreach (var portsForAsset in portsByAsset)
             {
-                ValidateAssetGroup(dataPorts, group, assetMap, results, indexByIdentifier);
+                assetMap.TryGetValue(portsForAsset.Key, out var asset);
+                ValidateAssetGroup(portsForAsset, asset, existingPortsByAsset[portsForAsset.Key], results, indexByIdentifier);
             }
         }
 
-        private void ValidateAssetGroup(List<DataPort> dataPorts, IGrouping<string, DataPort> group, Dictionary<string, Asset> assetMap, List<ValidationResult> results, Dictionary<string, int> indexByIdentifier)
+        /// <summary>
+        /// Validates incoming ports against the other stored ports for their asset.
+        /// </summary>
+        /// <param name="portsForAsset">Incoming ports grouped by their asset identifier.</param>
+        /// <param name="asset">The referenced asset, or null if it was not found.</param>
+        /// <param name="existingPortsOutsideBatch">Stored ports for this asset, excluding ports in the incoming batch.</param>
+        /// <param name="results">Validation results in the same order as the incoming batch.</param>
+        /// <param name="indexByIdentifier">Maps each incoming port identifier to its result index.</param>
+        private void ValidateAssetGroup(
+            IGrouping<string, DataPort> portsForAsset,
+            Asset asset,
+            IEnumerable<DataPort> existingPortsOutsideBatch,
+            List<ValidationResult> results,
+            Dictionary<string, int> indexByIdentifier)
         {
-            if (!assetMap.TryGetValue(group.Key, out var asset))
+            if (asset == null)
             {
-                foreach (var port in group)
+                foreach (var port in portsForAsset)
                 {
                     results[indexByIdentifier[port.Identifier]].AddFailReason(
                         DataPortValidationField.Asset,
-                        $"Referenced Asset '{group.Key}' does not exist.");
+                        $"Referenced Asset '{portsForAsset.Key}' does not exist.");
                 }
 
                 return;
             }
 
-            var groupResults = _validationCore.ValidateDataPortsForAsset(dataPorts, group.ToList(), asset);
+            var groupResults = _validationCore.ValidateDataPortsForAsset(portsForAsset.ToList(), asset, existingPortsOutsideBatch);
             foreach (var kvp in groupResults)
             {
                 results[indexByIdentifier[kvp.Key]].AddFailuresFrom(kvp.Value);

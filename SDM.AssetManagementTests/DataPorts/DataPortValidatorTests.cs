@@ -103,6 +103,22 @@ namespace SDM.AssetManagement.Tests.DataPorts
         }
 
         [TestMethod]
+        public void ValidateBulk_WithPortsOnDifferentAssets_ShouldOnlyReportTheMatchingAssetConflict()
+        {
+            Helper.AssetManagement.DataPorts.Create(CreateDataPort(1));
+            var otherAsset = Helper.TestData.Assets.First(a => a.Identifier != asset.Identifier);
+            var matchingOtherAsset = CreateDataPort(1);
+            matchingOtherAsset.Asset = new SdmObjectReference<Asset>(otherAsset.Identifier);
+
+            var results = Helper.AssetManagement.DataPortValidator.ValidateBulk(
+                new List<DataPort> { CreateDataPort(1), matchingOtherAsset }, RepositoryAction.Create);
+
+            results[0].IsValid.Should().BeFalse();
+            results[0].GetFailReason(DataPortValidationField.PortNumber).Should().Contain("Duplicate Data Port number");
+            results[1].IsValid.Should().BeTrue(results[1].GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
         public void Validate_WithSamePortNumberAsSavedEntry_ShouldReturnValid()
         {
             var saved = CreateDataPort(1);
