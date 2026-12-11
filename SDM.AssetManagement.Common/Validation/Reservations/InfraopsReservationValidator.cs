@@ -8,6 +8,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
 
     using Skyline.DataMiner.SDM.AssetManagement.Models;
 
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.Extensions;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
@@ -29,7 +30,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
         }
 
         private readonly SdmEntityLoader _entityLoader;
-        private readonly AssetValidationCore _validationCore;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="InfraopsReservationValidator"/> class.
@@ -38,7 +38,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
         internal InfraopsReservationValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
-            _validationCore = new AssetValidationCore(_entityLoader);
         }
 
 
@@ -182,26 +181,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
 
             try
             {
-                // Validate each range in the reservation
-                foreach (var position in reservation.ReservedPositions)
-                {
-                    if (position.LowerBound == default || position.UpperBound == default)
-                    {
-                        continue;
-                    }
-
-                    int rangePosition = (int)position.LowerBound;
-                    int rangeHeight = (int)(position.UpperBound - position.LowerBound + 1);
-
-                    result.AddFailuresFrom(_validationCore.ValidateRangeOccupancy(
-                        rack,
-                        rangePosition,
-                        rangeHeight,
-                        null, // No current asset
-                        reservation,
-                        occupiedAssets,
-                        otherReservations));
-                }
+                return RackPlacementValidation.ValidateReservationPlacement(rack, reservation, occupiedAssets, otherReservations);
             }
             catch (Exception ex)
             {

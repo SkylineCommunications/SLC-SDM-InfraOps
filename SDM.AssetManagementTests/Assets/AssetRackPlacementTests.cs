@@ -358,6 +358,77 @@ namespace SDM.AssetManagement.Tests.Assets
 
         #endregion
 
+        #region Reservation Placement
+
+        [DataTestMethod]
+        [DataRow(Top, 2)]
+        [DataRow(Bottom, 2)]
+        [DataRow(Top, 4)]
+        public void CreateReservation_WithAssetOutsideRequestedSlots_PersistsRequestedBounds(bool topNumbering, int assetPosition)
+        {
+            var rack = CreateRack(40, topNumbering);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("EXISTING", CreateRackAssetClass(1), rack, assetPosition));
+
+            var created = Helper.AssetManagement.Reservations.Create(NewReservation(rack, 5, 8));
+
+            var reloaded = Helper.AssetManagement.Reservations.Read(InfraopsReservationExposers.Identifier.Equal(created.Identifier)).Single();
+            var bounds = reloaded.ReservedPositions.Single();
+            bounds.LowerBound.Should().Be(5);
+            bounds.UpperBound.Should().Be(8);
+        }
+
+        [DataTestMethod]
+        [DataRow(Top, false)]
+        [DataRow(Top, true)]
+        [DataRow(Bottom, false)]
+        [DataRow(Bottom, true)]
+        public void CreateReservation_WithConflictAtUpperBound_ShouldFail(bool topNumbering, bool existingReservation)
+        {
+            var rack = CreateRack(40, topNumbering);
+            if (existingReservation)
+            {
+                Helper.AssetManagement.Reservations.Create(NewReservation(rack, 8, 8));
+            }
+            else
+            {
+                Helper.AssetManagement.Assets.Create(NewRackAsset("EXISTING", CreateRackAssetClass(1), rack, 8));
+            }
+
+            Action act = () => Helper.AssetManagement.Reservations.Create(NewReservation(rack, 5, 8));
+
+            act.Should().Throw<Exception>()
+                .WithMessage(existingReservation ? "*already reserved (units 8-8)*" : "*occupied by asset*at position 8*");
+        }
+
+        [DataTestMethod]
+        [DataRow(1, 40, true)]
+        [DataRow(40, 40, true)]
+        [DataRow(5, 41, false)]
+        [DataRow(0, 4, false)]
+        [DataRow(8, 5, false)]
+        public void ValidateReservation_OnTopRack_ChecksRequestedBounds(int lower, int upper, bool expectedValid)
+        {
+            var rack = CreateRack(40, Top);
+            var validator = Helper.AssetManagement.InfraopsReservationValidator;
+
+            var result = validator.Validate(NewReservation(rack, lower, upper), RepositoryAction.Create);
+
+            result.IsValid.Should().Be(expectedValid);
+        }
+
+        private static InfraopsReservation NewReservation(Rack rack, int lower, int upper)
+        {
+            return new InfraopsReservation
+            {
+                Identifier = Guid.NewGuid().ToString(),
+                Description = "Rack placement test reservation",
+                RackFk = { Rack = new SdmObjectReference<Rack>(rack.Identifier) },
+                ReservedPositions = [new InfraopsReservationBounderies { LowerBound = lower, UpperBound = upper }],
+            };
+        }
+
+        #endregion
+
         #region Destination Rack Placement
 
         [DataTestMethod]
