@@ -29,7 +29,7 @@
         /// </summary>
         /// <param name="entityLoader">The entity loader for querying asset classes and device types.</param>
         /// <param name="peopleApi">The People &amp; Organizations API used to validate that the manufacturer exists.</param>
-        public AssetClassValidator(SdmEntityLoader entityLoader, IPeopleAndOrganizationsApi peopleApi)
+        internal AssetClassValidator(SdmEntityLoader entityLoader, IPeopleAndOrganizationsApi peopleApi)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _peopleApi = peopleApi ?? throw new ArgumentNullException(nameof(peopleApi));
@@ -288,11 +288,6 @@
             return new ValidationResult();
         }
 
-        private bool ManufacturerExists(Guid manufacturerId)
-        {
-            return _peopleApi.Organizations.Count(OrganizationExposers.Id.Equal(manufacturerId)) > 0;
-        }
-
         private static void AddManufacturerNotFound(ValidationResult result, Guid manufacturerId)
         {
             result.AddFailReason(AssetClassValidationHandler.AssetClassValidationField.Manufacturer,
@@ -309,17 +304,13 @@
             }
 
             DeviceType deviceType;
-            if (deviceTypeCache != null && deviceTypeCache.TryGetValue(assetClass.DeviceTypeId, out var cached))
+            if (deviceTypeCache != null)
             {
-                deviceType = cached;
+                deviceTypeCache.TryGetValue(assetClass.DeviceTypeId, out deviceType);
             }
             else
             {
                 deviceType = _entityLoader.LoadDeviceType(assetClass.DeviceTypeId);
-                if (deviceTypeCache != null)
-                {
-                    deviceTypeCache[assetClass.DeviceTypeId] = deviceType;
-                }
             }
 
             if (deviceType == null)
@@ -383,19 +374,21 @@
                     .ToList();
                 var existingPortTypeIds = _entityLoader.GetPortTypesByDomIds(portTypeIds).Select(pt => pt.Identifier).ToHashSet();
 
-                var manufacturerExistence = assetClasses
+                var manufacturerIds = assetClasses
                     .Where(ac => ac.ShouldValidate(ac.ManufacturerField) && ac.Manufacturer != null && ac.Manufacturer.HasValue())
                     .Select(ac => ac.Manufacturer.Identifier)
-                    .Distinct()
-                    .ToDictionary(id => id, ManufacturerExists);
+                    .ToHashSet();
+                var existingManufacturerIds = manufacturerIds.Count == 0
+                    ? new HashSet<Guid>()
+                    : _peopleApi.Organizations.Read(manufacturerIds).Select(organization => organization.Id).ToHashSet();
 
                 for (int i = 0; i < assetClasses.Count; i++)
                 {
                     var assetClass = assetClasses[i];
 
                     if (assetClass.Manufacturer != null
-                        && manufacturerExistence.TryGetValue(assetClass.Manufacturer.Identifier, out var manufacturerFound)
-                        && !manufacturerFound)
+                        && manufacturerIds.Contains(assetClass.Manufacturer.Identifier)
+                        && !existingManufacturerIds.Contains(assetClass.Manufacturer.Identifier))
                     {
                         AddManufacturerNotFound(results[i], assetClass.Manufacturer.Identifier);
                     }

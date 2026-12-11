@@ -1,6 +1,7 @@
 namespace SDM.AssetManagement.Tests.Assets
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
 
     using FluentAssertions;
@@ -14,7 +15,10 @@ namespace SDM.AssetManagement.Tests.Assets
 
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
+    using Skyline.DataMiner.SDM.AssetManagement.Validation;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
@@ -165,6 +169,193 @@ namespace SDM.AssetManagement.Tests.Assets
             }
         }
 
+        [TestMethod]
+        public void ValidateBatchConflicts_WithMultipleRacksAndAssetClasses_ShouldReportOnlyOverlappingAssets()
+        {
+            var firstRack = CreateRack(42, Bottom);
+            var secondRack = CreateRack(42, Bottom);
+            var twoUnitClass = CreateRackAssetClass(2);
+            var oneUnitClass = CreateRackAssetClass(1);
+            var missingClassAsset = NewRackAsset("MISSING", oneUnitClass, secondRack, 5);
+            missingClassAsset.AssetClassId = new SdmObjectReference<AssetClass>(Guid.NewGuid().ToString());
+
+            var assets = new List<Asset>
+            {
+                NewRackAsset("FIRST", twoUnitClass, firstRack, 5),
+                NewRackAsset("OTHER-RACK", oneUnitClass, secondRack, 5),
+                NewRackAsset("OVERLAP", oneUnitClass, firstRack, 6),
+                NewRackAsset("NO-OVERLAP", oneUnitClass, secondRack, 7),
+                missingClassAsset,
+            };
+
+            var core = new AssetValidationCore(Helper.CreateEntityLoader());
+            var results = core.ValidateBatchConflicts(assets);
+
+            using (new AssertionScope())
+            {
+                results.Should().HaveCount(assets.Count);
+                results[0].GetFailReason(AssetValidationHandler.AssetValidationField.RackPosition)
+                    .Should().Contain("conflicts with another asset in the validation batch");
+                results[1].IsValid.Should().BeTrue();
+                results[2].GetFailReason(AssetValidationHandler.AssetValidationField.RackPosition)
+                    .Should().Contain("conflicts with another asset in the validation batch");
+                results[3].IsValid.Should().BeTrue();
+                results[4].IsValid.Should().BeTrue();
+            }
+        }
+
+        [TestMethod]
+        public void ValidateReservations_WithMultipleRacks_ShouldRespectOccupancyAndExcludeEachReservation()
+        {
+            var firstRack = CreateRack(42, Bottom);
+            var secondRack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("RESERVED-FIRST", assetClass, firstRack, 5));
+            Helper.AssetManagement.Assets.Create(NewRackAsset("RESERVED-SECOND", assetClass, secondRack, 20));
+            var existing = Helper.AssetManagement.Reservations.Create(NewRackReservation(firstRack, 10));
+
+            var reservations = new List<InfraopsReservation>
+            {
+                existing,
+                NewRackReservation(firstRack, 5),
+                NewRackReservation(firstRack, 10),
+                NewRackReservation(secondRack, 5),
+                NewRackReservation(secondRack, 20),
+            };
+            var validator = new InfraopsReservationValidator(Helper.CreateEntityLoader());
+
+            var results = validator.ValidateBulk(reservations, RepositoryAction.Create);
+
+            using (new AssertionScope())
+            {
+                results.Should().HaveCount(reservations.Count);
+                results[0].IsValid.Should().BeTrue();
+                results[1].IsValid.Should().BeFalse();
+                results[2].IsValid.Should().BeFalse();
+                results[3].IsValid.Should().BeTrue();
+                results[4].IsValid.Should().BeFalse();
+            }
+        }
+
+        [TestMethod]
+        public void BuildRackOccupants_WithMissingHeight_ShouldSkipOnlyTheInvalidOccupant()
+        {
+            var rack = new Rack { Identifier = Guid.NewGuid().ToString() };
+            var validClass = new AssetClass { Identifier = Guid.NewGuid().ToString(), HeightU = 2 };
+            var invalidClass = new AssetClass { Identifier = Guid.NewGuid().ToString() };
+            var validAsset = NewRackAsset("VALID-HEIGHT", validClass, rack, 5);
+            var invalidAsset = NewRackAsset("MISSING-HEIGHT", invalidClass, rack, 10);
+            var classes = new Dictionary<string, AssetClass>
+            {
+                [validClass.Identifier] = validClass,
+                [invalidClass.Identifier] = invalidClass,
+            };
+
+            var occupants = AssetValidationCore.BuildRackOccupants(new[] { invalidAsset, validAsset }, classes);
+
+            occupants.Should().ContainSingle();
+            occupants[0].Asset.Should().BeSameAs(validAsset);
+            occupants[0].HeightU.Should().Be(2);
+        }
+
+        [TestMethod]
+        public void ValidateBulkPlacements_WithMultipleRacks_ShouldMatchOccupantsAndReservationsToTheirRack()
+        {
+            var firstRack = CreateRack(42, Bottom);
+            var secondRack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("PLACED", assetClass, firstRack, 5));
+            Helper.AssetManagement.Reservations.Create(NewRackReservation(secondRack, 10));
+            var assets = new List<Asset>
+            {
+                NewRackAsset("CONFLICT-ASSET", assetClass, firstRack, 5),
+                NewRackAsset("OTHER-RACK", assetClass, secondRack, 5),
+                NewRackAsset("CONFLICT-RESERVATION", assetClass, secondRack, 10),
+            };
+            foreach (var asset in assets)
+            {
+                asset.Identifier = Guid.NewGuid().ToString();
+            }
+
+            var results = new PlacementValidator(Helper.CreateEntityLoader()).ValidateBulkPlacements(assets);
+
+            results[0].IsValid.Should().BeFalse();
+            results[1].IsValid.Should().BeTrue(results[1].GetCombinedFailureReasons(";"));
+            results[2].IsValid.Should().BeFalse();
+        }
+
+        [TestMethod]
+        public void ValidateBusinessRules_WithDestinationRack_DoesNotRequireLoadedAssetClass()
+        {
+            var asset = new Asset
+            {
+                AssetID = "DEST-NO-LOOKUP",
+                Name = "Destination without lookup",
+                AssetClassId = new SdmObjectReference<AssetClass>(Guid.NewGuid().ToString()),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(Guid.NewGuid().ToString()),
+                    RackPosition = 1,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void ValidatePlacements_WithChangedDestinationAndUnchangedMissingAssetClass_ShouldFollowReferenceValidation()
+        {
+            var rack = CreateRack(42, Bottom);
+            var validClass = CreateRackAssetClass(2);
+            var nonRackDeviceType = Helper.TestData.DeviceTypes.First(d =>
+                !d.TagsInfo.Tags.Contains(SlcAsset_Management.Enums.TagOption.RackUnitConsumer) &&
+                !d.TagsInfo.Tags.Contains(SlcAsset_Management.Enums.TagOption.PowerProvider));
+            var zeroHeightClass = Helper.AssetManagement.AssetClasses.Create(new AssetClass
+            {
+                Manufacturer = PeopleApiMock.NewManufacturer(),
+                Name = $"Zero height class {Guid.NewGuid():N}",
+                DeviceTypeId = new SdmObjectReference<DeviceType>(nonRackDeviceType.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Active,
+                Height = 4.45,
+                Width = 10,
+                Depth = 1,
+                HeightU = 0,
+                Weight = 1,
+            });
+            var valid = NewRackAsset("DEST-VALID", validClass, rack, 1);
+            var missing = NewRackAsset("DEST-MISSING", validClass, rack, 1);
+            missing.AssetClassId = new SdmObjectReference<AssetClass>(Guid.NewGuid().ToString());
+            var zeroHeight = NewRackAsset("DEST-ZERO", zeroHeightClass, rack, 1);
+            foreach (var asset in new[] { valid, missing, zeroHeight })
+            {
+                asset.Identifier = Guid.NewGuid().ToString();
+                asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+                asset.DestinationLocation.RackId = asset.Location.RackId;
+                asset.DestinationLocation.RackPosition = 1;
+                asset.DestinationLocation.Side = asset.Location.Side;
+                asset.IsNewInternal = false;
+                asset.ResetChangeTracking();
+                asset.DestinationLocation.RackPosition = 2;
+            }
+
+            var results = new PlacementValidator(Helper.CreateEntityLoader())
+                .ValidateBulkPlacements(new List<Asset> { valid, missing, zeroHeight });
+
+            results[0].IsValid.Should().BeTrue(results[0].GetCombinedFailureReasons(";"));
+            results[1].IsValid.Should().BeTrue(results[1].GetCombinedFailureReasons(";"));
+            results[2].IsValid.Should().BeTrue(results[2].GetCombinedFailureReasons(";"));
+
+            var missingResult = Helper.AssetManagement.AssetValidator.Validate(missing, RepositoryAction.Update);
+            missingResult.GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass).Should().Be("Asset Class cannot be null.");
+
+            var fullResult = Helper.AssetManagement.AssetValidator.Validate(zeroHeight, RepositoryAction.Update);
+            fullResult.IsValid.Should().BeTrue(fullResult.GetCombinedFailureReasons(";"));
+        }
+
         #endregion
 
         #region Reservation Placement
@@ -240,6 +431,112 @@ namespace SDM.AssetManagement.Tests.Assets
 
         #region Destination Rack Placement
 
+        [DataTestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void ValidateBulkPlacements_WithEmptyAssetClass_SkipsRackPlacement(bool destination, bool nullReference)
+        {
+            var rack = CreateRack(42, Bottom);
+            var asset = new Asset
+            {
+                AssetClassId = nullReference ? null : new SdmObjectReference<AssetClass>(Guid.Empty.ToString()),
+            };
+            var location = destination ? asset.DestinationLocation : asset.Location;
+            location.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+            location.RackPosition = 1;
+            location.Side = SlcAsset_Management.Enums.SideEnum.Front;
+
+            var result = new PlacementValidator(Helper.CreateEntityLoader())
+                .ValidateBulkPlacements(new List<Asset> { asset })[0];
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void ValidateBulkPlacements_WithNegativeHeight_ShouldRejectCurrentAndDestinationRack()
+        {
+            var rack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            assetClass.HeightU = -1;
+            new AssetClassDomRepository(Helper.Connection).Update(assetClass);
+            var current = NewRackAsset("NEGATIVE-CURRENT", assetClass, rack, 1);
+            var destination = new Asset
+            {
+                AssetID = "NEGATIVE-DEST",
+                Name = "Negative destination height",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = 2,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+
+            var results = new PlacementValidator(Helper.CreateEntityLoader())
+                .ValidateBulkPlacements(new List<Asset> { current, destination });
+
+            results[0].GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass).Should().Contain("cannot be negative");
+            results[1].GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass).Should().Contain("cannot be negative");
+        }
+
+        [TestMethod]
+        public void ValidateBulkPlacements_DestinationRack_ShouldIgnoreAssetsAndReservations()
+        {
+            var rack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("EXISTING-DEST", assetClass, rack, 5));
+            Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 10));
+            var assets = new[] { 5, 10 }.Select(position => new Asset
+            {
+                AssetID = $"DEST-OCCUPIED-{position}",
+                Name = $"Destination occupied {position}",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = position,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            }).ToList();
+
+            var results = new PlacementValidator(Helper.CreateEntityLoader()).ValidateBulkPlacements(assets);
+
+            results.Should().OnlyContain(result => result.IsValid);
+        }
+
+        [TestMethod]
+        public void ValidateBulkPlacements_CurrentAndDestinationRack_ShouldBothCheckBounds()
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            var current = NewRackAsset("BOUNDS-CURRENT", assetClass, rack, 10);
+            var destination = new Asset
+            {
+                AssetID = "BOUNDS-DEST",
+                Name = "Destination beyond rack",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = 10,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+
+            var results = new PlacementValidator(Helper.CreateEntityLoader())
+                .ValidateBulkPlacements(new List<Asset> { current, destination });
+
+            results[0].FailureReasons.Should().Contain(reason => reason.ToString().Contains("Extends beyond rack boundaries"));
+            results[1].GetFailReason(AssetValidationHandler.AssetValidationField.DestinationRackPosition)
+                .Should().Contain("Extends beyond rack boundaries");
+        }
+
         [TestMethod]
         public void Create_InTransitWithDestinationRackPositionOutOfRange_ShouldFail()
         {
@@ -265,6 +562,45 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         #endregion
+
+        [TestMethod]
+        public void ReadByRackIdentifier_ReturnsCurrentRackAssetsAndExcludesSpecifiedIds()
+        {
+            var rack = CreateRack(42, Bottom);
+            var otherRack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var first = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-FIRST", assetClass, rack, 1));
+            var second = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-SECOND", assetClass, rack, 2));
+            Helper.AssetManagement.Assets.Create(NewRackAsset("READ-OTHER", assetClass, otherRack, 1));
+
+            var assets = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier).ToList();
+            var withoutFirst = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier, new[] { first.Identifier }).ToList();
+            var missingRack = Helper.AssetManagement.Assets.ReadByRackIdentifier(Guid.NewGuid().ToString()).ToList();
+
+            assets.Select(asset => asset.Identifier).Should().BeEquivalentTo(first.Identifier, second.Identifier);
+            withoutFirst.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
+            missingRack.Should().BeEmpty();
+        }
+
+        [DataTestMethod]
+        [DataRow(null)]
+        [DataRow("")]
+        [DataRow("not-a-guid")]
+        [DataRow("00000000-0000-0000-0000-000000000000")]
+        public void ReadByRackIdentifier_WithInvalidRackIdentifier_Throws(string rackIdentifier)
+        {
+            Action act = () => Helper.AssetManagement.Assets.ReadByRackIdentifier(rackIdentifier);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_WithNullRepository_Throws()
+        {
+            Action act = () => AssetDomRepositoryExtensions.ReadByRackIdentifier(null, Guid.NewGuid().ToString());
+
+            act.Should().Throw<ArgumentNullException>();
+        }
 
         #region Helpers
 
@@ -314,6 +650,20 @@ namespace SDM.AssetManagement.Tests.Assets
                     RackId = new SdmObjectReference<Rack>(rack.Identifier),
                     RackPosition = position,
                     Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+        }
+
+        private static InfraopsReservation NewRackReservation(Rack rack, int position)
+        {
+            return new InfraopsReservation
+            {
+                Identifier = Guid.NewGuid().ToString(),
+                Description = "Rack reservation",
+                RackFk = { Rack = new SdmObjectReference<Rack>(rack.Identifier) },
+                ReservedPositions = new List<InfraopsReservationBounderies>
+                {
+                    new InfraopsReservationBounderies { LowerBound = position, UpperBound = position },
                 },
             };
         }

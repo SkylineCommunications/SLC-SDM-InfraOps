@@ -681,6 +681,147 @@
         }
 
         [TestMethod]
+        public void Validate_InTransitAfterClearingDestination_ShouldFail()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.DestinationLocation.RoomId = null;
+
+            asset.DestinationLocation.IsEmpty.Should().BeTrue();
+            asset.DestinationLocation.RoomIdField.Changed.Should().BeTrue();
+            asset.StateField.Changed.Should().BeFalse();
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.GetFailReason(AssetValidationHandler.AssetValidationField.DestinationLocation)
+                .Should().Contain("Destination Location is mandatory");
+        }
+
+        [TestMethod]
+        public void Validate_LeavingInTransitAndClearingDestination_ShouldPass()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.DestinationLocation.RoomId = null;
+            asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available;
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void Validate_InTransitWithUnchangedDestination_ShouldPass()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.Description = "Updated description";
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void Validate_InTransitAfterChangingDestination_ShouldPass()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(Guid.NewGuid().ToString());
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void Validate_ChangedDestinationRackWithUnchangedEmptyAssetClass_ShouldCheckRackPosition()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.AssetClassId = new SdmObjectReference<AssetClass>();
+            asset.ResetChangeTracking();
+            asset.DestinationLocation.RoomId = null;
+            asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(Guid.NewGuid().ToString());
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.GetFailReason(AssetValidationHandler.AssetValidationField.DestinationRackPosition)
+                .Should().Contain("Rack Position must be set");
+        }
+
+        [TestMethod]
+        public void Validate_ChangedDestinationParentWithUnchangedEmptyAssetClass_ShouldCheckHolder()
+        {
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.AssetClassId = new SdmObjectReference<AssetClass>();
+            asset.ResetChangeTracking();
+            asset.DestinationLocation.RoomId = null;
+            asset.DestinationLocation.ParentAsset = new SdmObjectReference<Asset>(Guid.NewGuid().ToString());
+
+            var result = new AssetValidationCore(null).ValidateWithoutDatabaseAccess(asset);
+
+            result.GetFailReason(AssetValidationHandler.AssetValidationField.DestinationHolderNumber)
+                .Should().Contain("Holder Number must be set");
+        }
+
+        [TestMethod]
+        public void Update_InTransitAfterClearingPersistedDestination_ShouldFail()
+        {
+            var asset = CreatePersistedInTransitAssetWithDestination();
+            asset.DestinationLocation.RoomId = null;
+
+            Action update = () => Helper.AssetManagement.Assets.Update(asset);
+
+            update.Should().Throw<Exception>()
+                .WithMessage("*Destination Location is mandatory when Asset is in 'In Transit' state*");
+            var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            reloaded.DestinationLocation.RoomId.Identifier.Should().NotBeNullOrEmpty();
+        }
+
+        [TestMethod]
+        public void TransitionAndUpdate_LeavingInTransitAndClearingPersistedDestination_ShouldSucceed()
+        {
+            var asset = CreatePersistedInTransitAssetWithDestination();
+            asset.DestinationLocation.RoomId = null;
+
+            var updated = Helper.AssetManagement.Assets.TransitionAndUpdate(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(updated.Identifier)).Single();
+            reloaded.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            reloaded.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        private Asset ExistingInTransitAssetWithDestination()
+        {
+            var asset = new Asset
+            {
+                AssetID = "TEST-DEST-UPDATE",
+                Name = "Destination update",
+                AssetClassId = new SdmObjectReference<AssetClass>(testAssetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RoomId = new SdmObjectReference<Room>(Guid.NewGuid().ToString()),
+                },
+            };
+            asset.IsNewInternal = false;
+            asset.ResetChangeTracking();
+            return asset;
+        }
+
+        private Asset CreatePersistedInTransitAssetWithDestination()
+        {
+            var room = Helper.FacilityManagement.Rooms.Create(Helper.FacilityManagement.AttachFloor(new Room
+            {
+                Identifier = Guid.NewGuid().ToString(),
+                RoomId = $"DEST-ROOM-{Guid.NewGuid():N}",
+                Name = "Destination room",
+            }));
+            var asset = ExistingInTransitAssetWithDestination();
+            asset.IsNewInternal = true;
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(room.Identifier);
+            var created = Helper.AssetManagement.Assets.Create(asset);
+            return Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(created.Identifier)).Single();
+        }
+
+        [TestMethod]
         public void Create_WithMultipleDestinationLocationTypes_ShouldFail()
         {
             // Arrange
@@ -2809,6 +2950,32 @@
             });
 
             act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void ValidateBulkSerialNumberUniqueness_ShouldMatchSerialWithinItsAssetClass()
+        {
+            var otherClass = Helper.TestData.AssetClasses.First(ac => ac.Identifier != testAssetClass.Identifier);
+            var existing = Helper.AssetManagement.Assets.Create(new Asset
+            {
+                AssetID = "SERIAL-EXISTING",
+                Name = "Existing Serial",
+                AssetClassId = new SdmObjectReference<AssetClass>(testAssetClass.Identifier),
+                SerialNumber = "SHARED-SERIAL",
+            });
+            var assets = new List<Asset>
+            {
+                new Asset { AssetClassId = new SdmObjectReference<AssetClass>(otherClass.Identifier), SerialNumber = existing.SerialNumber },
+                new Asset { AssetClassId = existing.AssetClassId, SerialNumber = existing.SerialNumber },
+            };
+            var core = new AssetValidationCore(Helper.CreateEntityLoader());
+
+            var results = core.ValidateBulkSerialNumberUniquenessAgainstDatabase(assets);
+            var selfResult = core.ValidateBulkSerialNumberUniquenessAgainstDatabase(new List<Asset> { existing });
+
+            results[0].IsValid.Should().BeTrue();
+            results[1].IsValid.Should().BeFalse();
+            selfResult[0].IsValid.Should().BeTrue();
         }
 
         [TestMethod]

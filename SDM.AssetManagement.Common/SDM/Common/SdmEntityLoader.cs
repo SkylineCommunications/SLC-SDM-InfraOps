@@ -24,7 +24,7 @@ namespace Skyline.DataMiner.SDM.Common.Services
     /// While IBulkRepository provides CRUD operations, this loader is designed for queries only.
     /// </para>
     /// </summary>
-    public class SdmEntityLoader
+    internal class SdmEntityLoader
     {
         private readonly IAssetManagementApiHelper assetManagerApiHelper;
         private readonly IFacilityManagementApiHelper facilityManagerApiHelper;
@@ -92,34 +92,6 @@ namespace Skyline.DataMiner.SDM.Common.Services
             catch (Exception ex)
             {
                 throw new InvalidOperationException($"Failed to load DeviceType: {ex.Message}", ex);
-            }
-        }
-
-        public Rack LoadRack(SdmObjectReference<Rack> rack)
-        {
-            if (!rack.HasValue())
-            {
-                return null;
-            }
-
-            return LoadRack(rack.Identifier);
-        }
-
-        public Rack LoadRack(string rackId)
-        {
-            if (facilityManagerApiHelper?.Racks == null || string.IsNullOrEmpty(rackId))
-            {
-                return null;
-            }
-
-            try
-            {
-                var filter = RackExposers.Identifier.Equal(rackId.ToString());
-                return facilityManagerApiHelper.Racks.Read(filter).FirstOrDefault();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException($"Failed to load Rack: {ex.Message}", ex);
             }
         }
 
@@ -290,7 +262,7 @@ namespace Skyline.DataMiner.SDM.Common.Services
 
         /// <summary>
         /// Counts assets with the specified Serial Number and AssetClass, excluding a single identifier (e.g. the current asset on edit).
-        /// <para><b>Not suitable for bulk scenarios</b>: use <see cref="GetAssetsBySerialNumbers"/> for bulk uniqueness checks.</para>
+        /// <para><b>Not suitable for bulk scenarios</b>: use <see cref="GetAssetsByAssetClassAndSerialNumbers"/> for bulk uniqueness checks.</para>
         /// </summary>
         public long CountAssetsBySerialNumber(
             string serialNumber,
@@ -430,28 +402,20 @@ namespace Skyline.DataMiner.SDM.Common.Services
                 filter => assetManagerApiHelper.Assets.Read(filter).ToList());
         }
 
-        /// <summary>
-        /// Retrieves all Assets whose SerialNumber matches any of the provided serial numbers,
-        /// scoped to the given AssetClass.
-        /// Uses <see cref="Tools.RetrieveBigOrFilter"/> to safely handle large sets without
-        /// creating an oversized OR filter in a single call.
-        /// </summary>
-        public List<Asset> GetAssetsBySerialNumbers(
-            SdmObjectReference<AssetClass> assetClassId, List<string> serialNumbers)
+        public List<Asset> GetAssetsByAssetClassAndSerialNumbers(List<(string AssetClassId, string SerialNumber)> keys)
         {
-            if (assetManagerApiHelper?.Assets == null ||
-                serialNumbers == null || !serialNumbers.Any() ||
-                assetClassId == null || !assetClassId.HasValue())
+            if (assetManagerApiHelper?.Assets == null || keys == null || !keys.Any())
             {
                 return new List<Asset>();
             }
 
             return Tools.RetrieveBigOrFilter(
-                serialNumbers,
-                sn => AssetExposers.SerialNumber.Equal(sn)
-                          .AND(AssetExposers.AssetClass.Equal(assetClassId)),
+                keys,
+                key => AssetExposers.SerialNumber.Equal(key.SerialNumber)
+                    .AND(AssetExposers.AssetClass.Equal(new SdmObjectReference<AssetClass>(key.AssetClassId))),
                 filter => assetManagerApiHelper.Assets.Read(filter).ToList());
         }
+
         /// <summary>
         /// Retrieves all Assets whose DOM identifier matches any of the provided identifiers.
         /// Uses <see cref="Tools.RetrieveBigOrFilter"/> to safely handle large sets without
@@ -468,6 +432,45 @@ namespace Skyline.DataMiner.SDM.Common.Services
                 identifiers,
                 id => AssetExposers.Identifier.Equal(id),
                 filter => assetManagerApiHelper.Assets.Read(filter).ToList());
+        }
+
+        public List<Asset> GetAssetsByRackIds(List<string> rackIds)
+        {
+            if (assetManagerApiHelper?.Assets == null || rackIds == null || !rackIds.Any())
+            {
+                return new List<Asset>();
+            }
+
+            return Tools.RetrieveBigOrFilter(
+                rackIds,
+                id => AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(id)),
+                filter => assetManagerApiHelper.Assets.Read(filter).ToList());
+        }
+
+        public List<Asset> GetChildAssetsByParentIds(List<string> parentIds)
+        {
+            if (assetManagerApiHelper?.Assets == null || parentIds == null || !parentIds.Any())
+            {
+                return new List<Asset>();
+            }
+
+            return Tools.RetrieveBigOrFilter(
+                parentIds,
+                id => AssetExposers.Location.ParentAsset.Equal(new SdmObjectReference<Asset>(id)),
+                filter => assetManagerApiHelper.Assets.Read(filter).ToList());
+        }
+
+        public List<InfraopsReservation> GetReservationsByRackIds(List<string> rackIds)
+        {
+            if (assetManagerApiHelper?.Reservations == null || rackIds == null || !rackIds.Any())
+            {
+                return new List<InfraopsReservation>();
+            }
+
+            return Tools.RetrieveBigOrFilter(
+                rackIds,
+                id => InfraopsReservationExposers.RackFk.Rack.Equal(new SdmObjectReference<Rack>(id)),
+                filter => assetManagerApiHelper.Reservations.Read(filter).ToList());
         }
 
         public List<DeviceType> GetDeviceTypesByDomIds(List<string> identifiers)
@@ -941,33 +944,6 @@ namespace Skyline.DataMiner.SDM.Common.Services
         }
 
         /// <summary>
-        /// Finds assets in a rack, excluding optional asset identifiers.
-        /// <para><b>Not suitable for bulk scenarios</b>: builds an AND clause per excluded identifier.</para>
-        /// </summary>
-        public List<Asset> FindAssetsInRack(string rackIdentifier, List<string> excludeAssetIds = null)
-        {
-            if (assetManagerApiHelper?.Assets == null || string.IsNullOrEmpty(rackIdentifier))
-            {
-                return new List<Asset>();
-            }
-
-            try
-            {
-                var filter = BuildExcludeAssetIdsFilter(excludeAssetIds);
-
-                var allAssets = assetManagerApiHelper.Assets.Read(filter);
-
-                // Filter in memory for assets in this rack
-                return allAssets
-                    .Where(a => (a.Location.RackId != null && a.Location.RackId.HasValue() && a.Location.RackId.Identifier == rackIdentifier)).ToList();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException($"Failed to find assets in rack: {ex.Message}", ex);
-            }
-        }
-
-        /// <summary>
         /// Determines whether any asset is currently placed in, or moving into, a holder of the given parent asset.
         /// Counts without loading entities.
         /// </summary>
@@ -1009,28 +985,6 @@ namespace Skyline.DataMiner.SDM.Common.Services
             catch (Exception ex)
             {
                 throw new InvalidOperationException($"Failed to find child assets: {ex.Message}", ex);
-            }
-        }
-
-        /// <summary>
-        /// Finds reservations for a specific rack.
-        /// </summary>
-        public List<InfraopsReservation> FindReservationsInRack(Rack rack)
-        {
-            if (assetManagerApiHelper?.Reservations == null || rack == null)
-            {
-                return new List<InfraopsReservation>();
-            }
-
-            try
-            {
-                // Query reservations for this rack
-                var filter = InfraopsReservationExposers.RackFk.Rack.Equal(rack);
-                return assetManagerApiHelper.Reservations.Read(filter).ToList();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException($"Failed to find reservations in rack: {ex.Message}", ex);
             }
         }
 

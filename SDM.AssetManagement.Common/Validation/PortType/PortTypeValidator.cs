@@ -24,7 +24,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         private readonly SdmEntityLoader _entityLoader;
 
-        public PortTypeValidator(SdmEntityLoader entityLoader)
+        internal PortTypeValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
         }

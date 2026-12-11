@@ -27,6 +27,9 @@ namespace SDM.AssetManagement.Tests.Setup
             organizationsMock
                 .Setup(r => r.Count(It.IsAny<FilterElement<Organization>>()))
                 .Returns(exists ? 1 : 0);
+            organizationsMock
+                .Setup(r => r.Read(It.IsAny<IEnumerable<Guid>>()))
+                .Returns((IEnumerable<Guid> ids) => exists ? ids.Select(id => new Organization(id)).ToList() : new List<Organization>());
 
             return Wrap(organizationsMock.Object);
         }
@@ -40,6 +43,9 @@ namespace SDM.AssetManagement.Tests.Setup
             organizationsMock
                 .Setup(r => r.Count(It.IsAny<FilterElement<Organization>>()))
                 .Returns((FilterElement<Organization> filter) => (long)ids.Count(id => Describes(filter, id)));
+            organizationsMock
+                .Setup(r => r.Read(It.IsAny<IEnumerable<Guid>>()))
+                .Returns((IEnumerable<Guid> requestedIds) => requestedIds.Where(ids.Contains).Select(id => new Organization(id)).ToList());
 
             return Wrap(organizationsMock.Object);
         }

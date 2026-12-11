@@ -146,13 +146,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         /// <summary>
         /// Checks if any DestinationLocation field has changed.
         /// </summary>
-        private bool HasDestinationLocationChanged(Asset asset)
+        private static bool HasDestinationLocationChanged(Asset asset)
         {
-            if (asset.DestinationLocation.IsEmpty)
-            {
-                return false;
-            }
-
             return asset.DestinationLocation.ParentAssetField.Changed ||
                    asset.DestinationLocation.HolderNumberField.Changed ||
                    asset.DestinationLocation.RackIdField.Changed ||
@@ -206,18 +201,14 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
             // Destination parent asset holder - basic logic validation only
             if (asset.ShouldValidateAny(asset.DestinationLocation.ParentAssetField, asset.DestinationLocation.HolderNumberField)
-                && asset.AssetClassId.HasValue()
                 && !AssetValidationHandler.IsDestinationParentAssetHolderValid(asset, out var parentResult))
                 validations.Add(parentResult);
 
-            var assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
-
             // Destination rack position - basic logic validation only
             if (asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
-                 asset.DestinationLocation.RackPositionField,
-                 asset.DestinationLocation.SideField)
-                && asset.AssetClassId.HasValue()
-                && !AssetValidationHandler.IsDestinationRackPositionValid(asset, assetClass, out var rackResult))
+                asset.DestinationLocation.RackPositionField,
+                asset.DestinationLocation.SideField)
+                && !AssetValidationHandler.IsDestinationRackPositionValid(asset, out var rackResult))
                 validations.Add(rackResult);
 
             return validations.MergeAll();
@@ -306,14 +297,65 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         public List<ValidationResult> ValidateBulkReferencesAgainstDatabase(List<Asset> assets)
         {
             var results = assets.Select(_ => new ValidationResult()).ToList();
-            var batchAssetIds = assets.Select(a => a.Identifier).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet();
 
             var assetClassIds = assets
-                .Where(a => a.ShouldValidate(a.AssetClassIdField) && a.AssetClassId != null && a.AssetClassId.HasValue())
+                .Where(a => (a.ShouldValidate(a.AssetClassIdField) || ShouldCheckDestinationAssetClass(a))
+                    && a.AssetClassId != null && a.AssetClassId.HasValue())
                 .Select(a => a.AssetClassId.Identifier)
                 .Distinct()
                 .ToList();
-            var existingAssetClassIds = _entityLoader.GetAssetClassesByDomIds(assetClassIds).Distinct().ToDictionary(ac => ac.Identifier);
+            var assetClasses = _entityLoader.GetAssetClassesByDomIds(assetClassIds)
+                .Distinct().ToDictionary(ac => ac.Identifier);
+
+            var locationLookups = BuildLocationReferenceLookups(assets);
+
+            for (int idx = 0; idx < assets.Count; idx++)
+            {
+                var asset = assets[idx];
+
+                if (ShouldCheckDestinationAssetClass(asset)
+                    && asset.AssetClassId.HasValue()
+                    && !assetClasses.ContainsKey(asset.AssetClassId.Identifier))
+                {
+                    results[idx].AddFailReason(AssetValidationField.AssetClass, "Asset Class cannot be null.");
+                }
+                else if (asset.ShouldValidate(asset.AssetClassIdField))
+                {
+                    if (!assetClasses.TryGetValue(asset.AssetClassId, out var assetClass))
+                    {
+                        results[idx].AddFailReason(AssetValidationField.AssetClass, $"Referenced Asset Class '{asset.AssetClassId.Identifier}' does not exist.");
+                    }
+                    else if (assetClass.State != SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Active)
+                    {
+                        results[idx].AddFailReason(AssetValidationField.AssetClass, "Asset Class must be Active.");
+                    }
+                }
+
+                if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
+                {
+                    ValidateLocationReferences(asset.DestinationLocation, true, locationLookups, results[idx]);
+                }
+                else
+                {
+                    ValidateLocationReferences(asset.Location, false, locationLookups, results[idx]);
+                }
+            }
+
+            return results;
+        }
+
+        private static bool ShouldCheckDestinationAssetClass(Asset asset)
+        {
+            return asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit
+                && (HasDestinationLocationChanged(asset) || asset.StateField.Changed)
+                && asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
+                    asset.DestinationLocation.RackPositionField,
+                    asset.DestinationLocation.SideField);
+        }
+
+        private LocationReferenceLookups BuildLocationReferenceLookups(List<Asset> assets)
+        {
+            var batchAssetIds = assets.Select(a => a.Identifier).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet();
 
             var parentAssetIds = assets
                 .SelectMany(a => GetLocationReferences(a, includeDestination: true, l => l.ParentAsset))
@@ -346,36 +388,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 .ToList();
             var existingDeskIds = _entityLoader.GetDesksByDomIds(deskIds).Select(d => d.Identifier).ToHashSet();
 
-            var locationLookups = new LocationReferenceLookups(
+            return new LocationReferenceLookups(
                 existingAssetIds, existingRackIds, existingFacilityIds, existingRoomIds, existingDeskIds);
-
-            for (int idx = 0; idx < assets.Count; idx++)
-            {
-                var asset = assets[idx];
-
-                if (asset.ShouldValidate(asset.AssetClassIdField))
-                {
-                    if (!existingAssetClassIds.TryGetValue(asset.AssetClassId, out var assetClass))
-                    {
-                        results[idx].AddFailReason(AssetValidationField.AssetClass, $"Referenced Asset Class '{asset.AssetClassId.Identifier}' does not exist.");
-                    }
-                    else if (assetClass.State != SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Active)
-                    {
-                        results[idx].AddFailReason(AssetValidationField.AssetClass, "Asset Class must be Active.");
-                    }
-                }
-
-                if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
-                {
-                    ValidateLocationReferences(asset.DestinationLocation, true, locationLookups, results[idx]);
-                }
-                else
-                {
-                    ValidateLocationReferences(asset.Location, false, locationLookups, results[idx]);
-                }
-            }
-
-            return results;
         }
 
         public ValidationResult ValidateNameUniqueness(string name, string exceptIdentifier = null)
@@ -472,8 +486,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         /// <summary>
         /// Phase 2.5c: Bulk Serial Number uniqueness check against the database, scoped per AssetClass.
-        /// Groups assets by AssetClass and runs one OR query per class via <see cref="Tools.RetrieveBigOrFilter"/>.
-        /// Batch IDs excluded in memory.
+        /// Queries AssetClass and serial-number pairs in batches. Batch IDs are excluded in memory.
         /// </summary>
         public List<ValidationResult> ValidateBulkSerialNumberUniquenessAgainstDatabase(List<Asset> assets)
         {
@@ -485,21 +498,21 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var assetsByClass = assets
                 .Select((a, idx) => new { Asset = a, Index = idx })
                 .Where(x => !string.IsNullOrWhiteSpace(x.Asset.SerialNumber) && x.Asset.AssetClassId.HasValue())
-                .GroupBy(x => x.Asset.AssetClassId.Identifier);
+                .GroupBy(x => x.Asset.AssetClassId.Identifier)
+                .ToList();
+
+            var keys = assetsByClass
+                .SelectMany(group => group.Select(x => x.Asset.SerialNumber)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(serial => (AssetClassId: group.Key, SerialNumber: serial)))
+                .ToList();
+            var matchesByClass = _entityLoader.GetAssetsByAssetClassAndSerialNumbers(keys)
+                .Where(asset => !batchIds.Contains(asset.Identifier))
+                .ToLookup(asset => asset.AssetClassId.Identifier);
 
             foreach (var classGroup in assetsByClass)
             {
-                var assetClassRef = classGroup.First().Asset.AssetClassId;
-
-                var uniqueSerials = classGroup
-                    .Select(x => x.Asset.SerialNumber)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                var dbSerialMatches = _entityLoader.GetAssetsBySerialNumbers(assetClassRef, uniqueSerials);
-
-                var externalSerialConflicts = dbSerialMatches
-                    .Where(a => !batchIds.Contains(a.Identifier))
+                var externalSerialConflicts = matchesByClass[classGroup.Key]
                     .Select(a => a.SerialNumber)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -859,45 +872,70 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var rackGroups = assets
                 .Select((asset, index) => (asset, index))
                 .Where(x => x.asset.Location.RackId.HasValue() && x.asset.Location.RackPosition.HasValue && x.asset.Location.RackPosition.Value > 0)
-                .GroupBy(x => x.asset.Location.RackId);
+                .GroupBy(x => x.asset.Location.RackId.Identifier)
+                .Where(group => group.Count() > 1)
+                .ToDictionary(group => group.Key);
 
-            foreach (var rackGroup in rackGroups)
-                ProcessRackGroup(rackGroup, results);
+            var racks = _entityLoader.GetRacksByDomIds(rackGroups.Keys.ToList());
+
+            var assetClassIds = racks
+                .SelectMany(rack => rackGroups[rack.Identifier])
+                .Select(item => item.asset.AssetClassId)
+                .Where(reference => reference != null && reference.HasValue())
+                .Select(reference => reference.Identifier)
+                .Distinct()
+                .ToList();
+
+            var assetClasses = _entityLoader.GetAssetClassesByDomIds(assetClassIds)
+                .ToDictionary(assetClass => assetClass.Identifier);
+
+            foreach (var rack in racks)
+            {
+                ProcessRackGroup(rackGroups[rack.Identifier], rack, assetClasses, results);
+            }
 
             return results;
         }
 
-        private void ProcessRackGroup(IGrouping<SdmObjectReference<Rack>, (Asset asset, int index)> rackGroup, List<ValidationResult> results)
+        private static void ProcessRackGroup(
+            IEnumerable<(Asset asset, int index)> rackAssets,
+            Rack rack,
+            Dictionary<string, AssetClass> assetClasses,
+            List<ValidationResult> results)
         {
-            var assetsInRack = rackGroup.ToList();
-            if (assetsInRack.Count < 2) return;
-
-            // Load rack to get Position enum (needed for overlap calculation)
-            var rack = _entityLoader.LoadRack(rackGroup.Key);
-            if (rack == null) return;
+            var assetsInRack = rackAssets.Select(item =>
+            {
+                var reference = item.asset.AssetClassId;
+                AssetClass assetClass = null;
+                if (reference != null && reference.HasValue())
+                    assetClasses.TryGetValue(reference.Identifier, out assetClass);
+                return (item.asset, item.index, assetClass);
+            }).ToList();
 
             for (int i = 0; i < assetsInRack.Count; i++)
             {
                 var item1 = assetsInRack[i];
-                var assetClass1 = _entityLoader.LoadAssetClass(item1.asset.AssetClassId);
-                if (assetClass1 == null || assetClass1.HeightU <= 0) continue;
+                if (item1.assetClass == null || item1.assetClass.HeightU <= 0) continue;
 
                 for (int j = i + 1; j < assetsInRack.Count; j++)
-                    CheckAndRecordOverlap(item1, assetClass1, assetsInRack[j], rack, results);
+                    CheckAndRecordOverlap(item1, assetsInRack[j], rack, results);
             }
         }
 
-        private void CheckAndRecordOverlap((Asset asset, int index) item1, AssetClass assetClass1, (Asset asset, int index) item2, Rack rack, List<ValidationResult> results)
+        private static void CheckAndRecordOverlap(
+            (Asset asset, int index, AssetClass assetClass) item1,
+            (Asset asset, int index, AssetClass assetClass) item2,
+            Rack rack,
+            List<ValidationResult> results)
         {
-            var assetClass2 = _entityLoader.LoadAssetClass(item2.asset.AssetClassId);
-            if (assetClass2 == null || assetClass2.HeightU <= 0) return;
+            if (item2.assetClass == null || item2.assetClass.HeightU <= 0) return;
 
             if (!RackPlacementValidation.DoAssetsOverlap(
                 rack.Position.Value,
                 (int)item1.asset.Location.RackPosition,
-                (int)assetClass1.HeightU,
+                (int)item1.assetClass.HeightU,
                 (int)item2.asset.Location.RackPosition,
-                (int)assetClass2.HeightU))
+                (int)item2.assetClass.HeightU))
                 return;
 
             results[item1.index].AddFailReason(AssetValidationField.RackPosition,
@@ -1019,74 +1057,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         #endregion
 
-        /// <summary>
-        /// Validates if an asset can be placed at a specific position in a rack.
-        /// Automatically loads all necessary data (rack, other assets, reservations).
-        /// </summary>
-        /// <param name="asset">The asset to place.</param>
-        /// <param name="rackId">The rack identifier (as Guid).</param>
-        /// <param name="position">The desired position in the rack.</param>
-        /// <returns>ValidationResult indicating if placement is valid.</returns>
-        public ValidationResult ValidateAssetPlacement(Asset asset, string rackId, int position)
-        {
-            var result = new ValidationResult();
-
-            if (asset == null)
-            {
-                result.AddFailReason(RackValidationField.RackSpacePosition, "Asset cannot be null.");
-                return result;
-            }
-
-            if (rackId == default)
-            {
-                result.AddFailReason(RackValidationField.Rack, "Rack ID cannot be empty.");
-                return result;
-            }
-
-            return ValidateAssetInRack(asset, rackId, position);
-        }
-
         #region Private Asset Validation Logic
-
-        /// <summary>
-        /// Validates a single asset in a specific rack.
-        /// </summary>
-        private ValidationResult ValidateAssetInRack(Asset asset, string rackIdentifier, int position)
-        {
-            var result = new ValidationResult();
-
-            try
-            {
-                var rack = _entityLoader.LoadRack(rackIdentifier);
-                if (rack == null)
-                {
-                    result.AddFailReason(RackValidationField.Rack, "Rack not found.");
-                    return result;
-                }
-
-                var heightU = GetAssetHeightU(asset);
-
-                // Load all occupants (excluding current asset)
-                var occupiedAssets = LoadAllAssetsInRack(rack.Identifier, asset.Identifier);
-                var reservations = LoadReservationsForRack(rack);
-
-                result.AddFailuresFrom(ValidateRangeOccupancy(
-                    rack,
-                    position,
-                    heightU,
-                    asset,
-                    null, // No current reservation
-                    occupiedAssets,
-                    reservations));
-            }
-            catch (Exception ex)
-            {
-                result.AddFailReason(RackValidationField.RackSpacePosition,
-                    $"Error validating asset placement: {ex.Message}");
-            }
-
-            return result;
-        }
 
         /// <summary>
         /// Core validation logic - checks if a range is available in the rack.
@@ -1129,41 +1100,29 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         #region Data Loading Helpers
 
-        /// <summary>
-        /// Loads all assets in a rack (excluding specified asset).
-        /// </summary>
-        internal List<(Asset Asset, int Position, int HeightU)> LoadAllAssetsInRack(string rackIdentifier, string excludeAssetId = null)
+        internal static List<(Asset Asset, int Position, int HeightU)> BuildRackOccupants(
+            IEnumerable<Asset> assets,
+            Dictionary<string, AssetClass> assetClasses)
         {
-            var excludeIds = excludeAssetId != null ? new List<string> { excludeAssetId } : null;
-            var assets = _entityLoader.FindAssetsInRack(rackIdentifier, excludeIds);
-
-            var occupationList = new List<(Asset, int, int)>();
-
-            foreach (var asset in assets.Where(a => a.Location.RackPosition != null))
+            var occupants = new List<(Asset, int, int)>();
+            foreach (var asset in assets)
             {
-                try
+                if (asset.Location.RackPosition == null || asset.AssetClassId == null || !asset.AssetClassId.HasValue()
+                    || !assetClasses.TryGetValue(asset.AssetClassId.Identifier, out var assetClass)
+                    || !assetClass.HeightU.HasValue || assetClass.HeightU <= 0)
                 {
-                    var heightU = GetAssetHeightU(asset);
-                    occupationList.Add((asset, (int)asset.Location.RackPosition, heightU));
+                    continue;
                 }
-                catch (InvalidOperationException)
-                {
-                    // Skip assets with invalid height data
-                }
-            }
-            return occupationList;
-        }
-        /// <summary>
-        /// Loads all reservations for a specific rack (excluding specified reservation).
-        /// </summary>
-        internal List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> LoadReservationsForRack(
-            Rack rack,
-            string excludeReservationId = null)
-        {
-            var reservations = _entityLoader.FindReservationsInRack(rack);
 
+                occupants.Add((asset, (int)asset.Location.RackPosition, (int)assetClass.HeightU));
+            }
+
+            return occupants;
+        }
+        internal static List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> BuildReservationRanges(
+            IEnumerable<InfraopsReservation> reservations)
+        {
             return reservations
-                .Where(r => excludeReservationId == null || r.Identifier != excludeReservationId)
                 .Select(r => (
                     Reservation: r,
                     Ranges: r.ReservedPositions?
@@ -1172,35 +1131,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                         .ToList() ?? new List<(long, long)>()
                 ))
                 .ToList();
-        }
-
-        /// <summary>
-        /// Gets the height in rack units for an asset.
-        /// Throws exception if height cannot be determined.
-        /// </summary>
-        private int GetAssetHeightU(Asset asset)
-        {
-            if (asset?.AssetClassId == null || !asset.AssetClassId.HasValue())
-            {
-                throw new InvalidOperationException(
-                    $"Cannot determine asset height: Asset '{asset?.Identifier}' does not have a valid AssetClass reference.");
-            }
-
-            var assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
-
-            if (assetClass == null)
-            {
-                throw new InvalidOperationException(
-                    $"Cannot determine asset height: AssetClass '{asset.AssetClassId.Identifier}' not found.");
-            }
-
-            if (assetClass.HeightU <= 0)
-            {
-                throw new InvalidOperationException(
-                    $"Cannot determine asset height: AssetClass '{assetClass.Name}' has invalid HeightU ({assetClass.HeightU}).");
-            }
-
-            return (int)assetClass.HeightU;
         }
 
         #endregion
