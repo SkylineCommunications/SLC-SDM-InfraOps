@@ -5,10 +5,40 @@
     using System.Linq;
     using Skyline.DataMiner.Net.Helper;
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
+    using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Extensions;
 
     public static partial class AssetDomRepositoryExtensions
     {
+        /// <summary>
+        /// Reads assets currently located in the specified rack.
+        /// </summary>
+        /// <param name="repository">The repository to read from.</param>
+        /// <param name="rackIdentifier">The rack's DOM identifier.</param>
+        /// <param name="excludeAssetIds">Optional asset identifiers to exclude from the results.</param>
+        /// <returns>The matching assets, excluding the specified identifiers.</returns>
+        /// <exception cref="ArgumentNullException">The repository is null.</exception>
+        /// <exception cref="ArgumentException">The rack identifier is not a valid, non-empty GUID.</exception>
+        public static IEnumerable<Asset> ReadByRackIdentifier(
+            this IReadableRepository<Asset> repository,
+            string rackIdentifier,
+            IEnumerable<string> excludeAssetIds = null)
+        {
+            if (repository == null)
+            {
+                throw new ArgumentNullException(nameof(repository));
+            }
+
+            if (!Guid.TryParse(rackIdentifier, out var rackId) || rackId == Guid.Empty)
+            {
+                throw new ArgumentException("A valid rack identifier is required.", nameof(rackIdentifier));
+            }
+
+            var excludedIds = new HashSet<string>(excludeAssetIds ?? Enumerable.Empty<string>());
+            var filter = AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(rackIdentifier));
+            return repository.Read(filter).Where(asset => !excludedIds.Contains(asset.Identifier));
+        }
+
         /// <summary>
         /// Reads the object matching the given identifier. Recommended to use <see cref="ReadByIdentifiers(IReadableRepository{Asset}, IEnumerable{string})"/> when retrieving multiple values.
         /// </summary>

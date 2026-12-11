@@ -563,6 +563,45 @@ namespace SDM.AssetManagement.Tests.Assets
 
         #endregion
 
+        [TestMethod]
+        public void ReadByRackIdentifier_ReturnsCurrentRackAssetsAndExcludesSpecifiedIds()
+        {
+            var rack = CreateRack(42, Bottom);
+            var otherRack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var first = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-FIRST", assetClass, rack, 1));
+            var second = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-SECOND", assetClass, rack, 2));
+            Helper.AssetManagement.Assets.Create(NewRackAsset("READ-OTHER", assetClass, otherRack, 1));
+
+            var assets = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier).ToList();
+            var withoutFirst = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier, new[] { first.Identifier }).ToList();
+            var missingRack = Helper.AssetManagement.Assets.ReadByRackIdentifier(Guid.NewGuid().ToString()).ToList();
+
+            assets.Select(asset => asset.Identifier).Should().BeEquivalentTo(first.Identifier, second.Identifier);
+            withoutFirst.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
+            missingRack.Should().BeEmpty();
+        }
+
+        [DataTestMethod]
+        [DataRow(null)]
+        [DataRow("")]
+        [DataRow("not-a-guid")]
+        [DataRow("00000000-0000-0000-0000-000000000000")]
+        public void ReadByRackIdentifier_WithInvalidRackIdentifier_Throws(string rackIdentifier)
+        {
+            Action act = () => Helper.AssetManagement.Assets.ReadByRackIdentifier(rackIdentifier);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_WithNullRepository_Throws()
+        {
+            Action act = () => AssetDomRepositoryExtensions.ReadByRackIdentifier(null, Guid.NewGuid().ToString());
+
+            act.Should().Throw<ArgumentNullException>();
+        }
+
         #region Helpers
 
         private Rack CreateRack(int capacity, bool topNumbering)
