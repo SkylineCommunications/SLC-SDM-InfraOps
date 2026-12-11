@@ -24,7 +24,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         /// Initializes a new instance of the <see cref="AssetValidator"/> class.
         /// </summary>
         /// <param name="entityLoader">Shared entity loader service.</param>
-        public AssetValidator(SdmEntityLoader entityLoader)
+        internal AssetValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _validationCore = new AssetValidationCore(_entityLoader);

@@ -35,7 +35,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
         /// Initializes a new instance of the <see cref="InfraopsReservationValidator"/> class.
         /// </summary>
         /// <param name="entityLoader">Shared entity loader service.</param>
-        public InfraopsReservationValidator(SdmEntityLoader entityLoader)
+        internal InfraopsReservationValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _validationCore = new AssetValidationCore(_entityLoader);

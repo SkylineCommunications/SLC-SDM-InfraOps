@@ -22,7 +22,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     {
         private readonly SdmEntityLoader _entityLoader;
 
-        public PlacementValidator(SdmEntityLoader entityLoader)
+        internal PlacementValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
         }
@@ -369,10 +369,10 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var assetClassId = asset.AssetClassId.Identifier;
             if (!context.HierarchyRoleByAssetClass.TryGetValue(assetClassId, out var role))
             {
-                var assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
+                var assetClass = GetAssetClass(asset, context);
                 role = assetClass == null
                     ? null
-                    : _entityLoader.LoadDeviceType(assetClass.DeviceTypeId)?.HierarchyInfo.HierarchyRole;
+                    : GetDeviceType(assetClass, context)?.HierarchyInfo.HierarchyRole;
 
                 // "None" means the Device Type cannot occupy a holder, same as no role.
                 if (role == SlcAsset_Management.Enums.HierarchyRoleEnum.None)
@@ -408,13 +408,13 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             // Validate using RackValidationHandler
-            var assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
-            var deviceType = assetClass == null ? null : _entityLoader.LoadDeviceType(assetClass.DeviceTypeId);
+            var assetClass = GetAssetClass(asset, context);
+            var deviceType = assetClass == null ? null : GetDeviceType(assetClass, context);
             if (assetClass != null && IsRackUnitConsumer(deviceType) && assetClass.HeightU > 0)
             {
                 // Build occupation list (existing assets + batch assets)
                 var occupiedAssets = BuildRackOccupationList(rackId, asset, context);
-                var reservations = LoadReservationsForRack(rack);
+                var reservations = LoadReservationsForRack(rack, context);
 
                 if (!RackPlacementValidation.IsAssetPlacementValid(
                     rack,
@@ -452,8 +452,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 return result;
             }
 
-            var assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
-            var deviceType = assetClass == null ? null : _entityLoader.LoadDeviceType(assetClass.DeviceTypeId);
+            var assetClass = GetAssetClass(asset, context);
+            var deviceType = assetClass == null ? null : GetDeviceType(assetClass, context);
             if (assetClass != null && IsRackUnitConsumer(deviceType) && assetClass.HeightU > 0
                 && !RackPlacementValidation.ValidatePositionAndBounds(rack, (int)destination.RackPosition, (int)assetClass.HeightU, out var boundsResult))
             {
@@ -478,7 +478,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             {
                 foreach (var a in existing)
                 {
-                    TryAddToList(list, a, a.Location.RackPosition);
+                    TryAddToList(list, a, a.Location.RackPosition, context);
                 }
             }
 
@@ -488,35 +488,73 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                     
                 if (other.Location.RackId.Identifier == rackId)
                 {
-                    TryAddToList(list, other, other.Location.RackPosition);
+                    TryAddToList(list, other, other.Location.RackPosition, context);
                 }
             }
 
             return list;
         }
 
-        private void TryAddToList(List<(Asset, int, int)> list, Asset a, long? position)
+        private AssetClass GetAssetClass(Asset asset, PlacementValidationContext context)
+        {
+            if (!asset.AssetClassId.HasValue())
+            {
+                return null;
+            }
+
+            var assetClassId = asset.AssetClassId.Identifier;
+            if (!context.AssetClassesById.TryGetValue(assetClassId, out var assetClass))
+            {
+                assetClass = _entityLoader.LoadAssetClass(asset.AssetClassId);
+                context.AssetClassesById[assetClassId] = assetClass;
+            }
+
+            return assetClass;
+        }
+
+        private DeviceType GetDeviceType(AssetClass assetClass, PlacementValidationContext context)
+        {
+            if (!assetClass.DeviceTypeId.HasValue())
+            {
+                return null;
+            }
+
+            var deviceTypeId = assetClass.DeviceTypeId.Identifier;
+            if (!context.DeviceTypesById.TryGetValue(deviceTypeId, out var deviceType))
+            {
+                deviceType = _entityLoader.LoadDeviceType(assetClass.DeviceTypeId);
+                context.DeviceTypesById[deviceTypeId] = deviceType;
+            }
+
+            return deviceType;
+        }
+
+        private void TryAddToList(List<(Asset, int, int)> list, Asset a, long? position, PlacementValidationContext context)
         {
             if (position == null) return;
-            var ac = _entityLoader.LoadAssetClass(a.AssetClassId);
-            var deviceType = ac == null ? null : _entityLoader.LoadDeviceType(ac.DeviceTypeId);
+            var ac = GetAssetClass(a, context);
+            var deviceType = ac == null ? null : GetDeviceType(ac, context);
             if (ac != null && IsRackUnitConsumer(deviceType) && ac.HeightU > 0)
                 list.Add((a, (int)position.Value, (int)ac.HeightU));
         }
 
-        private List<(InfraopsReservation, List<(long, long)>)> LoadReservationsForRack(Rack rack)
+        private List<(InfraopsReservation, List<(long, long)>)> LoadReservationsForRack(Rack rack, PlacementValidationContext context)
         {
-            var reservations = _entityLoader.FindReservationsInRack(rack);
+            if (!context.ReservationsByRack.TryGetValue(rack.Identifier, out var reservations))
+            {
+                reservations = _entityLoader.FindReservationsInRack(rack)
+                    .Select(r => (
+                        r,
+                        r.ReservedPositions?
+                            .Where(p => p.LowerBound != default && p.UpperBound != default)
+                            .Select(p => (p.LowerBound.Value, p.UpperBound.Value))
+                            .ToList() ?? new List<(long, long)>()
+                    ))
+                    .ToList();
+                context.ReservationsByRack[rack.Identifier] = reservations;
+            }
 
-            return reservations
-                .Select(r => (
-                    r,
-                    r.ReservedPositions?
-                        .Where(p => p.LowerBound != default && p.UpperBound != default)
-                        .Select(p => (p.LowerBound.Value, p.UpperBound.Value))
-                        .ToList() ?? new List<(long, long)>()
-                ))
-                .ToList();
+            return reservations;
         }
     }
 
@@ -530,6 +568,10 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         public Dictionary<string, List<Asset>> ExistingChildrenInParents { get; set; } = new Dictionary<string, List<Asset>>();
         public Dictionary<string, Rack> LoadedRacks { get; set; } = new Dictionary<string, Rack>();
         public Dictionary<string, List<Asset>> ExistingAssetsInRacks { get; set; } = new Dictionary<string, List<Asset>>();
+        public Dictionary<string, AssetClass> AssetClassesById { get; set; } = new Dictionary<string, AssetClass>();
+        public Dictionary<string, DeviceType> DeviceTypesById { get; set; } = new Dictionary<string, DeviceType>();
+        public Dictionary<string, List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)>> ReservationsByRack { get; set; } =
+            new Dictionary<string, List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)>>();
         public Dictionary<string, SlcAsset_Management.Enums.HierarchyRoleEnum?> HierarchyRoleByAssetClass { get; set; } = new Dictionary<string, SlcAsset_Management.Enums.HierarchyRoleEnum?>();
     }
 }

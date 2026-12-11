@@ -58,7 +58,7 @@ Projects that sit outside the domains:
 |---|---|
 | **Core** | Shared building blocks: [change tracking](CAN-004-change-tracking.md), [identifier and validation middleware](CAN-003-repository-and-middleware-pipeline.md), `ValidatorBase`, `ValidationResult`, object references (`ISdmObjectReference`, `PnoObjectReference`), JSON converters, query extensions. Has no project references. |
 | **InfraOps.Common (composition)** | The only project that may reference more than one domain. Owns `InfraOpsApiComposition`, `InfraOpsApiHelperFactory` and the Asset deletion cascade. |
-| **Common (shared services)** | Cross-domain entity loading used by validators (`SdmEntityLoader`). |
+| **Asset Management internal services** | Entity loading used by validators (`SdmEntityLoader`); not part of the public package interface. |
 | **Packaging tests** | Verifies NuGet packaging and the property-scope convention. |
 
 All projects target the .NET Framework, because DataMiner runs on it.

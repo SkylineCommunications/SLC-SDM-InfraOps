@@ -22,7 +22,7 @@
         private readonly PowerPortValidationCore _validationCore;
         private readonly SdmEntityLoader _entityLoader;
 
-        public PowerPortValidator(SdmEntityLoader entityLoader)
+        internal PowerPortValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _validationCore = new PowerPortValidationCore(entityLoader);

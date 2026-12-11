@@ -24,7 +24,7 @@ namespace Skyline.DataMiner.SDM.Common.Services
     /// While IBulkRepository provides CRUD operations, this loader is designed for queries only.
     /// </para>
     /// </summary>
-    public class SdmEntityLoader
+    internal class SdmEntityLoader
     {
         private readonly IAssetManagementApiHelper assetManagerApiHelper;
         private readonly IFacilityManagementApiHelper facilityManagerApiHelper;
@@ -953,13 +953,10 @@ namespace Skyline.DataMiner.SDM.Common.Services
 
             try
             {
-                var filter = BuildExcludeAssetIdsFilter(excludeAssetIds);
+                var filter = BuildExcludeAssetIdsFilter(excludeAssetIds)
+                    .AND(AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(rackIdentifier)));
 
-                var allAssets = assetManagerApiHelper.Assets.Read(filter);
-
-                // Filter in memory for assets in this rack
-                return allAssets
-                    .Where(a => (a.Location.RackId != null && a.Location.RackId.HasValue() && a.Location.RackId.Identifier == rackIdentifier)).ToList();
+                return assetManagerApiHelper.Assets.Read(filter).ToList();
             }
             catch (Exception ex)
             {

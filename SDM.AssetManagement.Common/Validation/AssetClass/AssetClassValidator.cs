@@ -29,7 +29,7 @@
         /// </summary>
         /// <param name="entityLoader">The entity loader for querying asset classes and device types.</param>
         /// <param name="peopleApi">The People &amp; Organizations API used to validate that the manufacturer exists.</param>
-        public AssetClassValidator(SdmEntityLoader entityLoader, IPeopleAndOrganizationsApi peopleApi)
+        internal AssetClassValidator(SdmEntityLoader entityLoader, IPeopleAndOrganizationsApi peopleApi)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _peopleApi = peopleApi ?? throw new ArgumentNullException(nameof(peopleApi));

@@ -22,7 +22,7 @@
         private readonly DataPortValidationCore _validationCore;
         private readonly SdmEntityLoader _entityLoader;
 
-        public DataPortValidator(SdmEntityLoader entityLoader)
+        internal DataPortValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _validationCore = new DataPortValidationCore(entityLoader);

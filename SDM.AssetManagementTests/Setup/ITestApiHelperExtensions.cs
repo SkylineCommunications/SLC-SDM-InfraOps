@@ -46,7 +46,7 @@ namespace SDM.AssetManagement.Tests.Setup
         /// Creates an SdmEntityLoader from the test helper repositories.
         /// Use this if you need the entity loader directly for custom validators.
         /// </summary>
-        public static SdmEntityLoader CreateEntityLoader(this ITestApiHelper helper)
+        internal static SdmEntityLoader CreateEntityLoader(this ITestApiHelper helper)
         {
             if (helper == null)
             {
