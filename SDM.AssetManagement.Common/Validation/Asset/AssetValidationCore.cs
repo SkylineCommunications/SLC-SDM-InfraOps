@@ -859,45 +859,70 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var rackGroups = assets
                 .Select((asset, index) => (asset, index))
                 .Where(x => x.asset.Location.RackId.HasValue() && x.asset.Location.RackPosition.HasValue && x.asset.Location.RackPosition.Value > 0)
-                .GroupBy(x => x.asset.Location.RackId);
+                .GroupBy(x => x.asset.Location.RackId.Identifier)
+                .Where(group => group.Count() > 1)
+                .ToDictionary(group => group.Key);
 
-            foreach (var rackGroup in rackGroups)
-                ProcessRackGroup(rackGroup, results);
+            var racks = _entityLoader.GetRacksByDomIds(rackGroups.Keys.ToList());
+
+            var assetClassIds = racks
+                .SelectMany(rack => rackGroups[rack.Identifier])
+                .Select(item => item.asset.AssetClassId)
+                .Where(reference => reference != null && reference.HasValue())
+                .Select(reference => reference.Identifier)
+                .Distinct()
+                .ToList();
+
+            var assetClasses = _entityLoader.GetAssetClassesByDomIds(assetClassIds)
+                .ToDictionary(assetClass => assetClass.Identifier);
+
+            foreach (var rack in racks)
+            {
+                ProcessRackGroup(rackGroups[rack.Identifier], rack, assetClasses, results);
+            }
 
             return results;
         }
 
-        private void ProcessRackGroup(IGrouping<SdmObjectReference<Rack>, (Asset asset, int index)> rackGroup, List<ValidationResult> results)
+        private static void ProcessRackGroup(
+            IEnumerable<(Asset asset, int index)> rackAssets,
+            Rack rack,
+            Dictionary<string, AssetClass> assetClasses,
+            List<ValidationResult> results)
         {
-            var assetsInRack = rackGroup.ToList();
-            if (assetsInRack.Count < 2) return;
-
-            // Load rack to get Position enum (needed for overlap calculation)
-            var rack = _entityLoader.LoadRack(rackGroup.Key);
-            if (rack == null) return;
+            var assetsInRack = rackAssets.Select(item =>
+            {
+                var reference = item.asset.AssetClassId;
+                AssetClass assetClass = null;
+                if (reference != null && reference.HasValue())
+                    assetClasses.TryGetValue(reference.Identifier, out assetClass);
+                return (item.asset, item.index, assetClass);
+            }).ToList();
 
             for (int i = 0; i < assetsInRack.Count; i++)
             {
                 var item1 = assetsInRack[i];
-                var assetClass1 = _entityLoader.LoadAssetClass(item1.asset.AssetClassId);
-                if (assetClass1 == null || assetClass1.HeightU <= 0) continue;
+                if (item1.assetClass == null || item1.assetClass.HeightU <= 0) continue;
 
                 for (int j = i + 1; j < assetsInRack.Count; j++)
-                    CheckAndRecordOverlap(item1, assetClass1, assetsInRack[j], rack, results);
+                    CheckAndRecordOverlap(item1, assetsInRack[j], rack, results);
             }
         }
 
-        private void CheckAndRecordOverlap((Asset asset, int index) item1, AssetClass assetClass1, (Asset asset, int index) item2, Rack rack, List<ValidationResult> results)
+        private static void CheckAndRecordOverlap(
+            (Asset asset, int index, AssetClass assetClass) item1,
+            (Asset asset, int index, AssetClass assetClass) item2,
+            Rack rack,
+            List<ValidationResult> results)
         {
-            var assetClass2 = _entityLoader.LoadAssetClass(item2.asset.AssetClassId);
-            if (assetClass2 == null || assetClass2.HeightU <= 0) return;
+            if (item2.assetClass == null || item2.assetClass.HeightU <= 0) return;
 
             if (!RackPlacementValidation.DoAssetsOverlap(
                 rack.Position.Value,
                 (int)item1.asset.Location.RackPosition,
-                (int)assetClass1.HeightU,
+                (int)item1.assetClass.HeightU,
                 (int)item2.asset.Location.RackPosition,
-                (int)assetClass2.HeightU))
+                (int)item2.assetClass.HeightU))
                 return;
 
             results[item1.index].AddFailReason(AssetValidationField.RackPosition,

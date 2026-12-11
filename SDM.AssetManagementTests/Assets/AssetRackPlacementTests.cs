@@ -1,6 +1,7 @@
 namespace SDM.AssetManagement.Tests.Assets
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
 
     using FluentAssertions;
@@ -14,7 +15,9 @@ namespace SDM.AssetManagement.Tests.Assets
 
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
+    using Skyline.DataMiner.SDM.AssetManagement.Validation;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
 
     /// <summary>
@@ -161,6 +164,41 @@ namespace SDM.AssetManagement.Tests.Assets
             {
                 reloaded.Description.Should().Be("Updated in place");
                 reloaded.Location.RackPosition.Should().Be(5);
+            }
+        }
+
+        [TestMethod]
+        public void ValidateBatchConflicts_WithMultipleRacksAndAssetClasses_ShouldReportOnlyOverlappingAssets()
+        {
+            var firstRack = CreateRack(42, Bottom);
+            var secondRack = CreateRack(42, Bottom);
+            var twoUnitClass = CreateRackAssetClass(2);
+            var oneUnitClass = CreateRackAssetClass(1);
+            var missingClassAsset = NewRackAsset("MISSING", oneUnitClass, secondRack, 5);
+            missingClassAsset.AssetClassId = new SdmObjectReference<AssetClass>(Guid.NewGuid().ToString());
+
+            var assets = new List<Asset>
+            {
+                NewRackAsset("FIRST", twoUnitClass, firstRack, 5),
+                NewRackAsset("OTHER-RACK", oneUnitClass, secondRack, 5),
+                NewRackAsset("OVERLAP", oneUnitClass, firstRack, 6),
+                NewRackAsset("NO-OVERLAP", oneUnitClass, secondRack, 7),
+                missingClassAsset,
+            };
+
+            var core = new AssetValidationCore(Helper.CreateEntityLoader());
+            var results = core.ValidateBatchConflicts(assets);
+
+            using (new AssertionScope())
+            {
+                results.Should().HaveCount(assets.Count);
+                results[0].GetFailReason(AssetValidationHandler.AssetValidationField.RackPosition)
+                    .Should().Contain("conflicts with another asset in the validation batch");
+                results[1].IsValid.Should().BeTrue();
+                results[2].GetFailReason(AssetValidationHandler.AssetValidationField.RackPosition)
+                    .Should().Contain("conflicts with another asset in the validation batch");
+                results[3].IsValid.Should().BeTrue();
+                results[4].IsValid.Should().BeTrue();
             }
         }
 
