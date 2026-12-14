@@ -98,7 +98,7 @@
         /// If the field update fails, the state transition remains persisted.
         /// Use when the new state enables certain field changes.
         /// 
-        /// Example: Transitioning to Disposed before clearing Location.
+        /// Example: Transitioning to In Repair before changing Location.
         /// </summary>
         /// <param name="repository">The asset repository.</param>
         /// <param name="asset">The asset to transition and update.</param>
