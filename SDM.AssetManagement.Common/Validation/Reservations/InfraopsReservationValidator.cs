@@ -8,13 +8,9 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
 
     using Skyline.DataMiner.SDM.AssetManagement.Models;
 
-    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.Extensions;
-    using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
-
-    using static Skyline.DataMiner.SDM.FacilityManagement.Validation.RackValidationHandler;
 
     /// <summary>
     /// Public validator service for InfraopsReservation validation with comprehensive error handling.
@@ -30,16 +26,14 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
         }
 
         private readonly SdmEntityLoader _entityLoader;
-        private readonly AssetValidationCore _validationCore;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="InfraopsReservationValidator"/> class.
         /// </summary>
         /// <param name="entityLoader">Shared entity loader service.</param>
-        public InfraopsReservationValidator(SdmEntityLoader entityLoader)
+        internal InfraopsReservationValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
-            _validationCore = new AssetValidationCore(_entityLoader);
         }
 
 
@@ -100,14 +94,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
             // ============================================================
             // PHASE 3: PLACEMENT / OCCUPANCY VALIDATION (DATABASE)
             // ============================================================
-            for (int idx = 0; idx < entities.Count; idx++)
-            {
-                var reservation = entities[idx];
-                var rack = rackMap[reservation.RackFk.Rack.Identifier];
-                results[idx].AddFailuresFrom(ValidatePlacement(reservation, rack));
-            }
-
-            return results;
+            return new PlacementValidator(_entityLoader).ValidateBulkReservations(entities, rackMap);
         }
 
         #region Pipeline Construction (Single Validation)
@@ -132,31 +119,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
             if (reservation.ReservedPositions == null || !reservation.ReservedPositions.Any())
             {
                 result.AddFailReason(InfraopsReservationValidationField.ReservedPositions, "Reservation must have at least one position range.");
-            }
-
-            return result;
-        }
-
-        /// <summary>
-        /// Validates that a reservation's reserved positions do not conflict with existing assets
-        /// or other reservations in the given rack.
-        /// </summary>
-        private ValidationResult ValidatePlacement(InfraopsReservation reservation, Rack rack)
-        {
-            var result = new ValidationResult();
-
-            try
-            {
-                // Load all occupants (excluding current reservation)
-                var occupiedAssets = _validationCore.LoadAllAssetsInRack(rack.Identifier);
-                var otherReservations = _validationCore.LoadReservationsForRack(rack, reservation.Identifier);
-
-                return RackPlacementValidation.ValidateReservationPlacement(rack, reservation, occupiedAssets, otherReservations);
-            }
-            catch (Exception ex)
-            {
-                result.AddFailReason(RackValidationField.RackSpacePosition,
-                    $"Error validating reservation placement: {ex.Message}");
             }
 
             return result;

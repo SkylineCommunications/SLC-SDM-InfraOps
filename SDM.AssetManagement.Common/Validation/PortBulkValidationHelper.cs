@@ -24,7 +24,7 @@
             string portTypeName,
             Func<TPort, string> getIdentifier,
             Func<TPort, string> getAssetIdentifier,
-            Func<Asset, IEnumerable<TPort>> loadExistingPorts,
+            IEnumerable<TPort> existingPorts,
             Func<List<TPort>, ValidationResult> validateCollection)
         {
             if (asset == null)
@@ -50,8 +50,6 @@
             }
 
             var results = portsToValidate.ToDictionary(getIdentifier, p => new ValidationResult());
-
-            var existingPorts = loadExistingPorts(asset).ToList();
 
             var allPorts = existingPorts.Concat(portsToValidate).ToList();
 

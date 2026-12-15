@@ -24,7 +24,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         /// Initializes a new instance of the <see cref="AssetValidator"/> class.
         /// </summary>
         /// <param name="entityLoader">Shared entity loader service.</param>
-        public AssetValidator(SdmEntityLoader entityLoader)
+        internal AssetValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
             _validationCore = new AssetValidationCore(_entityLoader);
@@ -133,7 +133,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         protected override List<ValidationResult> ValidateBulkNoDatabaseBatchConflicts(List<Asset> entities)
         {
             // ============================================================
-            // PHASE 2: IN-MEMORY BATCH CONFLICT DETECTION (NO DATABASE)
+            // PHASE 2: BATCH CONFLICT DETECTION
             // ============================================================
             return _validationCore.ValidateBatchConflicts(entities);
         }

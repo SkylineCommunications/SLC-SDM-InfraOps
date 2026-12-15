@@ -363,21 +363,15 @@
         }
 
         /// <summary>
-        /// Validates destination rack position (pure logic, no data access).
+        /// Validates destination rack position.
         /// </summary>
-        public static bool IsDestinationRackPositionValid(Asset asset, AssetClass assetClass, out ValidationResult result)
+        internal static bool IsDestinationRackPositionValid(Asset asset, out ValidationResult result)
         {
             result = new ValidationResult();
 
             if (asset == null)
             {
                 result.AddFailReason(AssetValidationField.Asset, "Asset cannot be null.");
-                return result.IsValid;
-            }
-
-            if (assetClass == null)
-            {
-                result.AddFailReason(AssetValidationField.AssetClass, "Asset Class cannot be null.");
                 return result.IsValid;
             }
 
@@ -425,14 +419,6 @@
             {
                 result.AddFailReason(AssetValidationField.DestinationRackPosition,
                     "Rack Position must be greater than 0.");
-                return result.IsValid;
-            }
-
-            // Validate asset class has height (rack attachable)
-            if (assetClass.HeightU <= 0)
-            {
-                result.AddFailReason(AssetValidationField.AssetClass,
-                    "Asset Class must have a Height (U) greater than 0 to be attached to a Rack.");
                 return result.IsValid;
             }
 

@@ -29,7 +29,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         private readonly SdmEntityLoader _entityLoader;
 
-        public ConnectionValidator(SdmEntityLoader entityLoader)
+        internal ConnectionValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
         }
