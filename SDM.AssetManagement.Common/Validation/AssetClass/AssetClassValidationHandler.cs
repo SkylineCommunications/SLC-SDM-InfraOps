@@ -6,6 +6,7 @@
 
     using SharedMappers.DomIds;
 
+    using Skyline.DataMiner.SDM.AssetManagement.Extensions;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.Extensions;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
@@ -132,8 +133,7 @@
                 throw new InvalidOperationException("The provided DeviceType does not match the DeviceTypeId of the AssetClass. Please ensure that the correct DeviceType is provided for validation.");
             }
 
-            bool isRackUnitConsumer = deviceType.TagsInfo.Tags?.Contains(SlcAsset_Management.Enums.TagOption.RackUnitConsumer) ?? false;
-            if (!isRackUnitConsumer)
+            if (!deviceType.IsRackUnitConsumer())
             {
                 return ValidateHeightUnitBusinessRules(assetClass, out result);
             }

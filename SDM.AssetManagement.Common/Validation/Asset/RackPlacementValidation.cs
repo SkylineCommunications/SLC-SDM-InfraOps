@@ -1,7 +1,6 @@
 namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation
 {
     using System.Collections.Generic;
-    using System.Linq;
 
     using Skyline.DataMiner.SDM.AssetManagement.Models;
 
@@ -209,53 +208,47 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation
         /// Validates if a reservation can be placed at the specified ranges in the rack.
         /// Public API for reservation placement validation.
         /// </summary>
-        public static bool IsReservationPlacementValid(
+        internal static ValidationResult ValidateReservationPlacement(
             Rack rack,
             InfraopsReservation currentReservation,
-            List<(long LowerBound, long UpperBound)> reservationRanges,
             List<(Asset Asset, int Position, int HeightU)> occupiedAssets,
-            List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> otherReservations,
-            out ValidationResult result)
+            List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> otherReservations)
         {
-            result = new ValidationResult();
+            var result = new ValidationResult();
 
-            if (reservationRanges == null || !reservationRanges.Any())
+            foreach (var range in currentReservation.ReservedPositions)
             {
-                result.AddFailReason(RackValidationField.RackSpacePosition,
-                    "Reservation must have at least one position range.");
-                return result.IsValid;
-            }
-
-            // Validate each range in the reservation
-            foreach (var range in reservationRanges)
-            {
-                int position = (int)range.LowerBound;
-                int heightU = (int)(range.UpperBound - range.LowerBound + 1);
-
-                if (!ValidatePositionAndBounds(rack, position, heightU, out var boundsResult))
+                if (range?.LowerBound == null || range.UpperBound == null)
                 {
-                    result.AddFailuresFrom(boundsResult);
-                    return result.IsValid;
+                    result.AddFailReason(RackValidationField.RackSpacePosition,
+                        "Invalid Reservation Range. A reserved position range or one of its bounds is missing.");
+                    continue;
                 }
 
-                var (startPos, endPos) = CalculateOccupiedRange(rack.Position.Value, position, heightU);
+                long lower = range.LowerBound.Value;
+                long upper = range.UpperBound.Value;
+                if (lower < 1 || upper < lower || upper > rack.Capacity.MaximumRackCapacity)
+                {
+                    result.AddFailReason(RackValidationField.RackSpacePosition,
+                        $"Invalid Reservation Range. Both bounds must be ordered and within 1-{rack.Capacity.MaximumRackCapacity}.");
+                    continue;
+                }
 
-                // Check asset conflicts
-                if (!CheckAssetConflicts(rack.Position.Value, startPos, endPos, null, occupiedAssets, out var assetConflict))
+                // Reservation endpoints are slot labels, not an asset anchor and height.
+                long start = lower - 1;
+                if (!CheckAssetConflicts(rack.Position.Value, start, upper, null, occupiedAssets, out var assetConflict))
                 {
                     result.AddFailuresFrom(assetConflict);
-                    return result.IsValid;
+                    continue;
                 }
 
-                // Check reservation conflicts (excluding current reservation)
-                if (!CheckReservationConflicts(startPos, endPos, currentReservation, otherReservations, out var reservationConflict))
+                if (!CheckReservationConflicts(start, upper, currentReservation, otherReservations, out var reservationConflict))
                 {
                     result.AddFailuresFrom(reservationConflict);
-                    return result.IsValid;
                 }
             }
 
-            return result.IsValid;
+            return result;
         }
 
         #endregion

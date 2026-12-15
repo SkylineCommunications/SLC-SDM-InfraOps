@@ -14,7 +14,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     {
         private readonly SdmEntityLoader _entityLoader;
 
-        public DeviceTypeValidator(SdmEntityLoader entityLoader)
+        internal DeviceTypeValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
         }
