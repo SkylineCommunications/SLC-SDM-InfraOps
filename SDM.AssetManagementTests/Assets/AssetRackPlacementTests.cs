@@ -350,10 +350,35 @@ namespace SDM.AssetManagement.Tests.Assets
             results[2].IsValid.Should().BeTrue(results[2].GetCombinedFailureReasons(";"));
 
             var missingResult = Helper.AssetManagement.AssetValidator.Validate(missing, RepositoryAction.Update);
-            missingResult.GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass).Should().Be("Asset Class cannot be null.");
+            missingResult.GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass)
+                .Should().Be($"Referenced Asset Class '{missing.AssetClassId.Identifier}' does not exist.");
 
             var fullResult = Helper.AssetManagement.AssetValidator.Validate(zeroHeight, RepositoryAction.Update);
             fullResult.IsValid.Should().BeTrue(fullResult.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void Validate_ChangedDestinationAndAssetClass_WithMissingClass_ReportsMissingReference()
+        {
+            var rack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            var asset = NewRackAsset("DEST-CHANGED-CLASS", assetClass, rack, 1);
+            asset.Identifier = Guid.NewGuid().ToString();
+            asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            asset.DestinationLocation.RackId = asset.Location.RackId;
+            asset.DestinationLocation.RackPosition = 1;
+            asset.DestinationLocation.Side = asset.Location.Side;
+            asset.IsNewInternal = false;
+            asset.ResetChangeTracking();
+
+            var missingId = Guid.NewGuid().ToString();
+            asset.AssetClassId = new SdmObjectReference<AssetClass>(missingId);
+            asset.DestinationLocation.RackPosition = 2;
+
+            var result = Helper.AssetManagement.AssetValidator.Validate(asset, RepositoryAction.Update);
+
+            result.GetFailReason(AssetValidationHandler.AssetValidationField.AssetClass)
+                .Should().Be($"Referenced Asset Class '{missingId}' does not exist.");
         }
 
         #endregion

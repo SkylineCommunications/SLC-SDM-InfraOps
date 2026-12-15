@@ -317,7 +317,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                     && asset.AssetClassId.HasValue()
                     && !assetClasses.ContainsKey(asset.AssetClassId.Identifier))
                 {
-                    results[idx].AddFailReason(AssetValidationField.AssetClass, "Asset Class cannot be null.");
+                    results[idx].AddFailReason(AssetValidationField.AssetClass, $"Referenced Asset Class '{asset.AssetClassId.Identifier}' does not exist.");
                 }
                 else if (asset.ShouldValidate(asset.AssetClassIdField))
                 {
