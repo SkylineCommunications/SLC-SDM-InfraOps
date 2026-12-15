@@ -775,17 +775,35 @@
         }
 
         [TestMethod]
-        public void TransitionAndUpdate_LeavingInTransitAndClearingPersistedDestination_ShouldSucceed()
+        public void TransitionAndUpdate_LeavingInTransitWithoutPendingEdits_ShouldMoveDestinationIntoLocation()
         {
             var asset = CreatePersistedInTransitAssetWithDestination();
-            asset.DestinationLocation.RoomId = null;
+            var destinationRoomId = asset.DestinationLocation.RoomId.Identifier;
 
             var updated = Helper.AssetManagement.Assets.TransitionAndUpdate(
                 asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
 
             var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(updated.Identifier)).Single();
             reloaded.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            reloaded.Location.RoomId.Identifier.Should().Be(destinationRoomId);
             reloaded.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void TransitionAndUpdate_LeavingInTransitAfterClearingPersistedDestination_ShouldFailAndKeepPersistedState()
+        {
+            var asset = CreatePersistedInTransitAssetWithDestination();
+            var destinationRoomId = asset.DestinationLocation.RoomId.Identifier;
+            asset.DestinationLocation.RoomId = null;
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionAndUpdate(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*pending Location*");
+            var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            reloaded.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            reloaded.Location.IsEmpty.Should().BeTrue();
+            reloaded.DestinationLocation.RoomId.Identifier.Should().Be(destinationRoomId);
         }
 
         private Asset ExistingInTransitAssetWithDestination()
