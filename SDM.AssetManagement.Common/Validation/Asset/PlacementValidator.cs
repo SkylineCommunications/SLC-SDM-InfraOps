@@ -5,6 +5,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     using System.Linq;
     using SharedMappers.DomIds;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
+    using Skyline.DataMiner.SDM.AssetManagement.Extensions;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.Extensions;
@@ -15,7 +16,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     using static Skyline.DataMiner.SDM.FacilityManagement.Validation.RackValidationHandler;
 
     /// <summary>
-    /// Validates physical asset placement (both rack positions and parent asset holders).
+    /// Validates asset and reservation placement.
     /// Optimized for bulk operations - loads parent assets and racks once.
     /// </summary>
     public class PlacementValidator
@@ -94,6 +95,65 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             return results;
         }
 
+        internal List<ValidationResult> ValidateBulkReservations(
+            List<InfraopsReservation> reservations,
+            Dictionary<string, Rack> racks)
+        {
+            var results = reservations.Select(_ => new ValidationResult()).ToList();
+            try
+            {
+                var rackIds = reservations
+                    .Where(reservation => reservation.RackFk.Rack != null && reservation.RackFk.Rack.HasValue())
+                    .Select(reservation => reservation.RackFk.Rack.Identifier)
+                    .Distinct()
+                    .ToList();
+                var context = new PlacementValidationContext { LoadedRacks = racks };
+                LoadExistingAssetsInRacks(context, rackIds);
+                LoadClassesAndDeviceTypes(context, context.ExistingAssetsInRacks.Values
+                    .SelectMany(assets => assets)
+                    .Where(asset => asset.Location.RackPosition != null));
+                LoadReservations(context, rackIds);
+
+                var occupiedByRack = rackIds.ToDictionary(
+                    id => id,
+                    id => BuildRackOccupationList(id, null, context));
+
+                for (int i = 0; i < reservations.Count; i++)
+                {
+                    var reservation = reservations[i];
+                    var rackId = reservation.RackFk.Rack.Identifier;
+                    var otherReservations = LoadReservationsForRack(racks[rackId], context)
+                        .Where(item => reservation.Identifier == null || item.Reservation.Identifier != reservation.Identifier)
+                        .ToList();
+
+                    ValidationResult placementResult;
+                    try
+                    {
+                        placementResult = RackPlacementValidation.ValidateReservationPlacement(
+                            racks[rackId], reservation, occupiedByRack[rackId], otherReservations);
+                    }
+                    catch (Exception ex)
+                    {
+                        results[i].AddFailReason(RackValidationField.RackSpacePosition,
+                            $"Error validating reservation placement: {ex.Message}");
+                        continue;
+                    }
+
+                    results[i].AddFailuresFrom(placementResult);
+                }
+            }
+            catch (Exception ex)
+            {
+                foreach (var result in results)
+                {
+                    result.AddFailReason(RackValidationField.RackSpacePosition,
+                        $"Error validating reservation placement: {ex.Message}");
+                }
+            }
+
+            return results;
+        }
+
         // The Asset Class drives the Hierarchy Role and the height, so changing it re-triggers placement validation.
         private static bool ShouldValidateHolder(Asset asset) =>
             asset.ShouldValidateAny(asset.Location.ParentAssetField, asset.Location.HolderNumberField, asset.AssetClassIdField);
@@ -106,9 +166,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         private static bool ShouldValidateDestinationRack(Asset asset) =>
             asset.ShouldValidateAny(asset.DestinationLocation.RackIdField, asset.DestinationLocation.RackPositionField, asset.DestinationLocation.SideField, asset.AssetClassIdField);
-
-        private static bool IsRackUnitConsumer(DeviceType deviceType) =>
-            deviceType?.TagsInfo?.Tags?.Contains(SlcAsset_Management.Enums.TagOption.RackUnitConsumer) == true;
 
         /// <summary>
         /// Builds placement context - loads all affected parent assets and racks once.
@@ -224,11 +281,16 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 .Select(asset => asset.Location.RackId.Identifier)
                 .Distinct()
                 .ToList();
+            LoadExistingAssetsInRacks(context, currentRackIds);
+        }
+
+        private void LoadExistingAssetsInRacks(PlacementValidationContext context, List<string> rackIds)
+        {
             var excludedIds = context.AssetsBeingValidated
                 .Where(asset => !String.IsNullOrWhiteSpace(asset.Identifier))
                 .Select(asset => asset.Identifier)
                 .ToHashSet();
-            foreach (var group in _entityLoader.GetAssetsByRackIds(currentRackIds)
+            foreach (var group in _entityLoader.GetAssetsByRackIds(rackIds)
                 .Where(asset => !excludedIds.Contains(asset.Identifier))
                 .GroupBy(asset => asset.Location.RackId.Identifier))
             {
@@ -247,9 +309,15 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 return;
             }
 
-            var classIds = context.AssetsBeingValidated
+            var assets = context.AssetsBeingValidated
                 .Concat(context.ExistingChildrenInParents.Values.SelectMany(children => children))
-                .Concat(context.ExistingAssetsInRacks.Values.SelectMany(assets => assets))
+                .Concat(context.ExistingAssetsInRacks.Values.SelectMany(occupants => occupants));
+            LoadClassesAndDeviceTypes(context, assets);
+        }
+
+        private void LoadClassesAndDeviceTypes(PlacementValidationContext context, IEnumerable<Asset> assets)
+        {
+            var classIds = assets
                 .Where(asset => asset.AssetClassId != null && asset.AssetClassId.HasValue())
                 .Select(asset => asset.AssetClassId.Identifier)
                 .Distinct()
@@ -276,22 +344,20 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 {
                     var assetClass = GetAssetClass(asset, context);
                     return assetClass != null && assetClass.HeightU > 0
-                        && IsRackUnitConsumer(GetDeviceType(assetClass, context));
+                        && GetDeviceType(assetClass, context).IsRackUnitConsumer();
                 })
                 .Select(asset => asset.Location.RackId.Identifier)
                 .Distinct()
                 .ToList();
+            LoadReservations(context, rackIds);
+        }
 
+        private void LoadReservations(PlacementValidationContext context, List<string> rackIds)
+        {
             foreach (var group in _entityLoader.GetReservationsByRackIds(rackIds)
                 .GroupBy(reservation => reservation.RackFk.Rack.Identifier))
             {
-                context.ReservationsByRack[group.Key] = group.Select(r => (
-                    r,
-                    r.ReservedPositions?
-                        .Where(p => p.LowerBound != default && p.UpperBound != default)
-                        .Select(p => (p.LowerBound.Value, p.UpperBound.Value))
-                        .ToList() ?? new List<(long, long)>()
-                )).ToList();
+                context.ReservationsByRack[group.Key] = AssetValidationCore.BuildReservationRanges(group);
             }
         }
 
@@ -489,7 +555,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             var deviceType = assetClass == null ? null : GetDeviceType(assetClass, context);
-            if (assetClass != null && IsRackUnitConsumer(deviceType) && assetClass.HeightU > 0)
+            if (assetClass != null && deviceType.IsRackUnitConsumer() && assetClass.HeightU > 0)
             {
                 // Build occupation list (existing assets + batch assets)
                 var occupiedAssets = BuildRackOccupationList(rackId, asset, context);
@@ -538,7 +604,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             var deviceType = assetClass == null ? null : GetDeviceType(assetClass, context);
-            if (assetClass != null && IsRackUnitConsumer(deviceType) && assetClass.HeightU > 0
+            if (assetClass != null && deviceType.IsRackUnitConsumer() && assetClass.HeightU > 0
                 && !RackPlacementValidation.ValidatePositionAndBounds(rack, (int)destination.RackPosition, (int)assetClass.HeightU, out var boundsResult))
             {
                 result.AddFailReason(AssetValidationField.DestinationRackPosition, boundsResult.GetFailReason(RackValidationField.RackSpacePosition));
@@ -560,34 +626,25 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         /// <summary>
         /// Builds rack occupation list for validation.
-        /// Uses index instead of identifier to avoid null/empty identifier issues.
         /// </summary>
         private List<(Asset, int, int)> BuildRackOccupationList(
             string rackId,
             Asset asset,
             PlacementValidationContext context)
         {
-            var list = new List<(Asset, int, int)>();
-
-            if (context.ExistingAssetsInRacks.TryGetValue(rackId, out var existing))
+            var existing = context.ExistingAssetsInRacks.TryGetValue(rackId, out var stored)
+                ? stored
+                : Enumerable.Empty<Asset>();
+            var incoming = context.AssetsBeingValidated
+                .Where(other => (asset == null || other.Identifier != asset.Identifier) && other.Location.RackId.Identifier == rackId);
+            var rackUnitConsumers = existing.Concat(incoming).Where(occupant =>
             {
-                foreach (var a in existing)
-                {
-                    TryAddToList(list, a, a.Location.RackPosition, context);
-                }
-            }
+                if (occupant.Location.RackPosition == null) return false;
+                var assetClass = GetAssetClass(occupant, context);
+                return assetClass != null && GetDeviceType(assetClass, context).IsRackUnitConsumer();
+            });
 
-            foreach (var other in context.AssetsBeingValidated)
-            {
-                if (other.Identifier == asset.Identifier) continue;
-                    
-                if (other.Location.RackId.Identifier == rackId)
-                {
-                    TryAddToList(list, other, other.Location.RackPosition, context);
-                }
-            }
-
-            return list;
+            return AssetValidationCore.BuildRackOccupants(rackUnitConsumers, context.AssetClassesById);
         }
 
         private static AssetClass GetAssetClass(Asset asset, PlacementValidationContext context)
@@ -614,16 +671,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             return deviceType;
         }
 
-        private void TryAddToList(List<(Asset, int, int)> list, Asset a, long? position, PlacementValidationContext context)
-        {
-            if (position == null) return;
-            var ac = GetAssetClass(a, context);
-            var deviceType = ac == null ? null : GetDeviceType(ac, context);
-            if (ac != null && IsRackUnitConsumer(deviceType) && ac.HeightU > 0)
-                list.Add((a, (int)position.Value, (int)ac.HeightU));
-        }
-
-        private static List<(InfraopsReservation, List<(long, long)>)> LoadReservationsForRack(Rack rack, PlacementValidationContext context)
+        private static List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> LoadReservationsForRack(Rack rack, PlacementValidationContext context)
         {
             return context.ReservationsByRack.TryGetValue(rack.Identifier, out var reservations)
                 ? reservations

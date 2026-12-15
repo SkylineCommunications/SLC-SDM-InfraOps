@@ -8,6 +8,7 @@ namespace SDM.AssetManagement.Tests.Assets
     using FluentAssertions.Execution;
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
+    using Moq;
 
     using SDM.AssetManagement.Tests.Setup;
 
@@ -17,8 +18,10 @@ namespace SDM.AssetManagement.Tests.Assets
     using Skyline.DataMiner.SDM;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations;
+    using Skyline.DataMiner.SDM.AssetManagement.Helpers;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.AssetManagement.Validation;
+    using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
@@ -256,6 +259,152 @@ namespace SDM.AssetManagement.Tests.Assets
             occupants.Should().ContainSingle();
             occupants[0].Asset.Should().BeSameAs(validAsset);
             occupants[0].HeightU.Should().Be(2);
+        }
+
+        [DataTestMethod]
+        [DataRow(Bottom, false)]
+        [DataRow(Top, false)]
+        [DataRow(Bottom, true)]
+        [DataRow(Top, true)]
+        public void ValidateRackOccupancy_WithNonConsumersOrMissingDeviceType_IsIgnoredByBothValidators(bool topNumbering, bool missingDeviceType)
+        {
+            var rack = CreateRack(42, topNumbering);
+            var rackClass = CreateRackAssetClass(1);
+            var nonRackDeviceType = Helper.TestData.DeviceTypes.First(d =>
+                !d.TagsInfo.Tags.Contains(SlcAsset_Management.Enums.TagOption.RackUnitConsumer) &&
+                !d.TagsInfo.Tags.Contains(SlcAsset_Management.Enums.TagOption.PowerProvider));
+            var nonRackClass = Helper.AssetManagement.AssetClasses.Create(new AssetClass
+            {
+                Manufacturer = PeopleApiMock.NewManufacturer(),
+                Name = $"Non-rack asset class {Guid.NewGuid():N}",
+                DeviceTypeId = new SdmObjectReference<DeviceType>(nonRackDeviceType.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Active,
+                Height = 4.45,
+                Width = 10,
+                Depth = 1,
+                HeightU = 1,
+                Weight = 1,
+            });
+            if (missingDeviceType)
+            {
+                nonRackClass.DeviceTypeId = new SdmObjectReference<DeviceType>(Guid.NewGuid().ToString());
+                new AssetClassDomRepository(Helper.Connection).Update(nonRackClass);
+            }
+
+            var stored = NewRackAsset("NON-RACK-STORED", nonRackClass, rack, 5);
+            stored.Identifier = Guid.NewGuid().ToString();
+            new AssetDomRepository(Helper.Connection).Create(stored);
+
+            var incomingNonRack = NewRackAsset("NON-RACK-INCOMING", nonRackClass, rack, 10);
+            var assets = new List<Asset>
+            {
+                NewRackAsset("RACK-AT-STORED", rackClass, rack, 5),
+                NewRackAsset("RACK-AT-INCOMING", rackClass, rack, 10),
+                incomingNonRack,
+            };
+            foreach (var asset in assets)
+            {
+                asset.Identifier = Guid.NewGuid().ToString();
+            }
+
+            var placements = new PlacementValidator(Helper.CreateEntityLoader()).ValidateBulkPlacements(assets);
+            var assetResults = Helper.AssetManagement.AssetValidator.ValidateBulk(assets, RepositoryAction.Create);
+            var reservation = new InfraopsReservationValidator(Helper.CreateEntityLoader())
+                .Validate(NewRackReservation(rack, 5), RepositoryAction.Create);
+
+            placements[0].IsValid.Should().BeTrue(placements[0].GetCombinedFailureReasons(";"));
+            placements[1].IsValid.Should().BeTrue(placements[1].GetCombinedFailureReasons(";"));
+            assetResults.Should().OnlyContain(result => result.IsValid);
+            reservation.IsValid.Should().BeTrue(reservation.GetCombinedFailureReasons(";"));
+
+            var created = Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 5));
+            var persisted = Helper.AssetManagement.Reservations
+                .Read(InfraopsReservationExposers.Identifier.Equal(created.Identifier)).Single();
+            persisted.ReservedPositions.Single().LowerBound.Should().Be(5);
+        }
+
+        [TestMethod]
+        public void ValidateReservations_WithOverlappingUnsavedReservations_DoesNotCheckWithinBatch()
+        {
+            var rack = CreateRack(42, Bottom);
+            var reservations = new List<InfraopsReservation>
+            {
+                NewRackReservation(rack, 5),
+                NewRackReservation(rack, 5),
+            };
+
+            var results = new InfraopsReservationValidator(Helper.CreateEntityLoader())
+                .ValidateBulk(reservations, RepositoryAction.Create);
+
+            results.Should().HaveCount(2);
+            results.Should().OnlyContain(result => result.IsValid);
+        }
+
+        [TestMethod]
+        public void ValidateReservations_WithMissingRack_PreservesResultOrderAndFastFail()
+        {
+            var rack = CreateRack(42, Bottom);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("FAST-FAIL-OCCUPANT", CreateRackAssetClass(1), rack, 5));
+            var missingRack = new Rack { Identifier = Guid.NewGuid().ToString() };
+            var reservations = new List<InfraopsReservation>
+            {
+                NewRackReservation(rack, 5),
+                NewRackReservation(missingRack, 5),
+                NewRackReservation(rack, 10),
+            };
+
+            var results = new InfraopsReservationValidator(Helper.CreateEntityLoader())
+                .ValidateBulk(reservations, RepositoryAction.Create);
+
+            results.Should().HaveCount(3);
+            results[0].IsValid.Should().BeTrue();
+            results[1].GetFailReason(InfraopsReservationValidator.InfraopsReservationValidationField.Rack)
+                .Should().Be($"Referenced Rack '{missingRack.Identifier}' does not exist.");
+            results[2].IsValid.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void ValidateReservations_WithSwappedStoredReservations_ChecksOtherStoredVersions()
+        {
+            var rack = CreateRack(42, Bottom);
+            var first = Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 5));
+            var second = Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 10));
+            first.ReservedPositions = NewRackReservation(rack, 10).ReservedPositions;
+            second.ReservedPositions = NewRackReservation(rack, 5).ReservedPositions;
+
+            var results = new InfraopsReservationValidator(Helper.CreateEntityLoader())
+                .ValidateBulk(new List<InfraopsReservation> { first, second }, RepositoryAction.Update);
+
+            results.Should().HaveCount(2);
+            results[0].GetCombinedFailureReasons(";").Should().Contain("already reserved (units 10-10)");
+            results[1].GetCombinedFailureReasons(";").Should().Contain("already reserved (units 5-5)");
+        }
+
+        [TestMethod]
+        public void ValidateReservations_WhenDeviceTypeReadFails_ReportsErrorForEachReservation()
+        {
+            var rack = CreateRack(42, Bottom);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("DEVICE-READ-FAILURE", CreateRackAssetClass(1), rack, 5));
+            var deviceTypes = new Mock<IBulkRepository<DeviceType>>();
+            deviceTypes.Setup(repository => repository.Read(It.IsAny<FilterElement<DeviceType>>()))
+                .Throws(new InvalidOperationException("Device type read failed."));
+            var assetManager = new Mock<IAssetManagementApiHelper>();
+            assetManager.SetupGet(helper => helper.Assets).Returns(Helper.AssetManagement.Assets);
+            assetManager.SetupGet(helper => helper.AssetClasses).Returns(Helper.AssetManagement.AssetClasses);
+            assetManager.SetupGet(helper => helper.DeviceTypes).Returns(deviceTypes.Object);
+            assetManager.SetupGet(helper => helper.Reservations).Returns(Helper.AssetManagement.Reservations);
+            var validator = new InfraopsReservationValidator(new SdmEntityLoader(assetManager.Object, Helper.FacilityManagement));
+
+            var results = validator.ValidateBulk(
+                new List<InfraopsReservation> { NewRackReservation(rack, 5), NewRackReservation(rack, 10) },
+                RepositoryAction.Create);
+
+            results.Should().HaveCount(2);
+            results.Should().OnlyContain(result => !result.IsValid);
+            foreach (var result in results)
+            {
+                result.GetCombinedFailureReasons(";").Should().Contain("Device type read failed.");
+            }
         }
 
         [TestMethod]
@@ -594,16 +743,20 @@ namespace SDM.AssetManagement.Tests.Assets
             var rack = CreateRack(42, Bottom);
             var otherRack = CreateRack(42, Bottom);
             var assetClass = CreateRackAssetClass(1);
-            var first = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-FIRST", assetClass, rack, 1));
+            var firstAsset = NewRackAsset("READ-FIRST", assetClass, rack, 1);
+            firstAsset.Identifier = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+            var first = Helper.AssetManagement.Assets.Create(firstAsset);
             var second = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-SECOND", assetClass, rack, 2));
             Helper.AssetManagement.Assets.Create(NewRackAsset("READ-OTHER", assetClass, otherRack, 1));
 
             var assets = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier).ToList();
             var withoutFirst = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier, new[] { first.Identifier }).ToList();
+            var withoutFirstUppercase = Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier, new[] { first.Identifier.ToUpperInvariant() }).ToList();
             var missingRack = Helper.AssetManagement.Assets.ReadByRackIdentifier(Guid.NewGuid().ToString()).ToList();
 
             assets.Select(asset => asset.Identifier).Should().BeEquivalentTo(first.Identifier, second.Identifier);
             withoutFirst.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
+            withoutFirstUppercase.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
             missingRack.Should().BeEmpty();
         }
 
@@ -620,9 +773,69 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
+        public void ReadByRackIdentifier_WithNullLiteral_Throws()
+        {
+            Action act = () => Helper.AssetManagement.Assets.ReadByRackIdentifier(null);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [TestMethod]
         public void ReadByRackIdentifier_WithNullRepository_Throws()
         {
             Action act = () => AssetDomRepositoryExtensions.ReadByRackIdentifier(null, Guid.NewGuid().ToString());
+
+            act.Should().Throw<ArgumentNullException>();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_WithRackReference_ReturnsAssetsAndExcludesSpecifiedIds()
+        {
+            var rack = CreateRack(42, Bottom);
+            var otherRack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var first = Helper.AssetManagement.Assets.Create(NewRackAsset("REFERENCE-FIRST", assetClass, rack, 1));
+            var second = Helper.AssetManagement.Assets.Create(NewRackAsset("REFERENCE-SECOND", assetClass, rack, 2));
+            Helper.AssetManagement.Assets.Create(NewRackAsset("REFERENCE-OTHER", assetClass, otherRack, 1));
+            var rackReference = new SdmObjectReference<Rack>(rack.Identifier);
+
+            var assets = Helper.AssetManagement.Assets.ReadByRackIdentifier(rackReference).ToList();
+            var withoutFirst = Helper.AssetManagement.Assets.ReadByRackIdentifier(rackReference, new[] { first.Identifier.ToUpperInvariant() }).ToList();
+
+            assets.Select(asset => asset.Identifier).Should().BeEquivalentTo(first.Identifier, second.Identifier);
+            withoutFirst.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
+        }
+
+        [DataTestMethod]
+        [DataRow(null)]
+        [DataRow("")]
+        [DataRow("not-a-guid")]
+        [DataRow("00000000-0000-0000-0000-000000000000")]
+        public void ReadByRackIdentifier_WithInvalidRackReference_Throws(string identifier)
+        {
+            var rackReference = new SdmObjectReference<Rack>(identifier);
+
+            Action act = () => Helper.AssetManagement.Assets.ReadByRackIdentifier(rackReference);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_WithDefaultRackReference_Throws()
+        {
+            var rackReference = default(SdmObjectReference<Rack>);
+
+            Action act = () => Helper.AssetManagement.Assets.ReadByRackIdentifier(rackReference);
+
+            act.Should().Throw<ArgumentException>();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_WithRackReferenceAndNullRepository_Throws()
+        {
+            var rackReference = new SdmObjectReference<Rack>(Guid.NewGuid().ToString());
+
+            Action act = () => AssetDomRepositoryExtensions.ReadByRackIdentifier(null, rackReference);
 
             act.Should().Throw<ArgumentNullException>();
         }

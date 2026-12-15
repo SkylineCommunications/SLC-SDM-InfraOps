@@ -8,13 +8,9 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
 
     using Skyline.DataMiner.SDM.AssetManagement.Models;
 
-    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.Extensions;
-    using Skyline.DataMiner.SDM.FacilityManagement.Models;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
-
-    using static Skyline.DataMiner.SDM.FacilityManagement.Validation.RackValidationHandler;
 
     /// <summary>
     /// Public validator service for InfraopsReservation validation with comprehensive error handling.
@@ -98,46 +94,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
             // ============================================================
             // PHASE 3: PLACEMENT / OCCUPANCY VALIDATION (DATABASE)
             // ============================================================
-            try
-            {
-                var occupants = _entityLoader.GetAssetsByRackIds(rackIds);
-                var classIds = occupants
-                    .Where(asset => asset.Location.RackPosition != null && asset.AssetClassId != null && asset.AssetClassId.HasValue())
-                    .Select(asset => asset.AssetClassId.Identifier)
-                    .Distinct()
-                    .ToList();
-                var assetClasses = _entityLoader.GetAssetClassesByDomIds(classIds)
-                    .ToDictionary(assetClass => assetClass.Identifier);
-                var occupantsByRack = occupants.ToLookup(asset => asset.Location.RackId.Identifier);
-                var reservationsByRack = _entityLoader.GetReservationsByRackIds(rackIds)
-                    .ToLookup(reservation => reservation.RackFk.Rack.Identifier);
-                var occupiedByRack = rackIds.ToDictionary(
-                    id => id,
-                    id => AssetValidationCore.BuildRackOccupants(occupantsByRack[id], assetClasses));
-                var rangesByRack = rackIds.ToDictionary(
-                    id => id,
-                    id => AssetValidationCore.BuildReservationRanges(reservationsByRack[id]));
-
-                for (int idx = 0; idx < entities.Count; idx++)
-                {
-                    var reservation = entities[idx];
-                    var rackId = reservation.RackFk.Rack.Identifier;
-                    var otherReservations = rangesByRack[rackId]
-                        .Where(item => reservation.Identifier == null || item.Reservation.Identifier != reservation.Identifier)
-                        .ToList();
-                    results[idx].AddFailuresFrom(ValidatePlacement(reservation, rackMap[rackId], occupiedByRack[rackId], otherReservations));
-                }
-            }
-            catch (Exception ex)
-            {
-                foreach (var result in results)
-                {
-                    result.AddFailReason(RackValidationField.RackSpacePosition,
-                        $"Error validating reservation placement: {ex.Message}");
-                }
-            }
-
-            return results;
+            return new PlacementValidator(_entityLoader).ValidateBulkReservations(entities, rackMap);
         }
 
         #region Pipeline Construction (Single Validation)
@@ -162,31 +119,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations
             if (reservation.ReservedPositions == null || !reservation.ReservedPositions.Any())
             {
                 result.AddFailReason(InfraopsReservationValidationField.ReservedPositions, "Reservation must have at least one position range.");
-            }
-
-            return result;
-        }
-
-        /// <summary>
-        /// Validates that a reservation's reserved positions do not conflict with existing assets
-        /// or other reservations in the given rack.
-        /// </summary>
-        private ValidationResult ValidatePlacement(
-            InfraopsReservation reservation,
-            Rack rack,
-            List<(Asset Asset, int Position, int HeightU)> occupiedAssets,
-            List<(InfraopsReservation Reservation, List<(long LowerBound, long UpperBound)> Ranges)> otherReservations)
-        {
-            var result = new ValidationResult();
-
-            try
-            {
-                return RackPlacementValidation.ValidateReservationPlacement(rack, reservation, occupiedAssets, otherReservations);
-            }
-            catch (Exception ex)
-            {
-                result.AddFailReason(RackValidationField.RackSpacePosition,
-                    $"Error validating reservation placement: {ex.Message}");
             }
 
             return result;

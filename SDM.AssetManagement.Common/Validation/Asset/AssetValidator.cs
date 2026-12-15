@@ -133,7 +133,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         protected override List<ValidationResult> ValidateBulkNoDatabaseBatchConflicts(List<Asset> entities)
         {
             // ============================================================
-            // PHASE 2: IN-MEMORY BATCH CONFLICT DETECTION (NO DATABASE)
+            // PHASE 2: BATCH CONFLICT DETECTION
             // ============================================================
             return _validationCore.ValidateBatchConflicts(entities);
         }

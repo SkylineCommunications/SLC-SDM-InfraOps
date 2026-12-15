@@ -5,6 +5,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     using System.Linq;
     using SharedMappers.DomIds;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
+    using Skyline.DataMiner.SDM.AssetManagement.Extensions;
     using Skyline.DataMiner.SDM.AssetManagement.Models;
     using Skyline.DataMiner.SDM.Common.Services;
     using Skyline.DataMiner.SDM.Extensions;
@@ -731,8 +732,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         }
 
         /// <summary>
-        /// Phase 2: In-memory batch conflict detection (optimized with GroupBy).
-        /// No database access - fast validation.
+        /// Phase 2: Batch conflict detection. Rack overlaps use batched rack, AssetClass, and DeviceType reads.
         /// Returns validation results in the same order as the input assets.
         /// Result at index i corresponds to asset at index i.
         /// </summary>
@@ -889,9 +889,17 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             var assetClasses = _entityLoader.GetAssetClassesByDomIds(assetClassIds)
                 .ToDictionary(assetClass => assetClass.Identifier);
 
+            var deviceTypeIds = assetClasses.Values
+                .Where(assetClass => assetClass.DeviceTypeId != null && assetClass.DeviceTypeId.HasValue())
+                .Select(assetClass => assetClass.DeviceTypeId.Identifier)
+                .Distinct()
+                .ToList();
+            var deviceTypes = _entityLoader.GetDeviceTypesByDomIds(deviceTypeIds)
+                .ToDictionary(deviceType => deviceType.Identifier);
+
             foreach (var rack in racks)
             {
-                ProcessRackGroup(rackGroups[rack.Identifier], rack, assetClasses, results);
+                ProcessRackGroup(rackGroups[rack.Identifier], rack, assetClasses, deviceTypes, results);
             }
 
             return results;
@@ -901,6 +909,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             IEnumerable<(Asset asset, int index)> rackAssets,
             Rack rack,
             Dictionary<string, AssetClass> assetClasses,
+            Dictionary<string, DeviceType> deviceTypes,
             List<ValidationResult> results)
         {
             var assetsInRack = rackAssets.Select(item =>
@@ -910,6 +919,14 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 if (reference != null && reference.HasValue())
                     assetClasses.TryGetValue(reference.Identifier, out assetClass);
                 return (item.asset, item.index, assetClass);
+            }).Where(item =>
+            {
+                if (item.assetClass == null) return false;
+                var deviceTypeId = item.assetClass.DeviceTypeId;
+                return deviceTypeId != null
+                    && deviceTypeId.HasValue()
+                    && deviceTypes.TryGetValue(deviceTypeId.Identifier, out var deviceType)
+                    && deviceType.IsRackUnitConsumer();
             }).ToList();
 
             for (int i = 0; i < assetsInRack.Count; i++)

@@ -15,7 +15,7 @@
         /// </summary>
         /// <param name="repository">The repository to read from.</param>
         /// <param name="rackIdentifier">The rack's DOM identifier.</param>
-        /// <param name="excludeAssetIds">Optional asset identifiers to exclude from the results.</param>
+        /// <param name="excludeAssetIds">Optional asset identifiers to exclude from the results, compared without regard to case.</param>
         /// <returns>The matching assets, excluding the specified identifiers.</returns>
         /// <exception cref="ArgumentNullException">The repository is null.</exception>
         /// <exception cref="ArgumentException">The rack identifier is not a valid, non-empty GUID.</exception>
@@ -34,9 +34,26 @@
                 throw new ArgumentException("A valid rack identifier is required.", nameof(rackIdentifier));
             }
 
-            var excludedIds = new HashSet<string>(excludeAssetIds ?? Enumerable.Empty<string>());
+            var excludedIds = new HashSet<string>(excludeAssetIds ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             var filter = AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(rackIdentifier));
             return repository.Read(filter).Where(asset => !excludedIds.Contains(asset.Identifier));
+        }
+
+        /// <summary>
+        /// Reads assets currently located in the specified rack.
+        /// </summary>
+        /// <param name="repository">The repository to read from.</param>
+        /// <param name="rackReference">The rack reference.</param>
+        /// <param name="excludeAssetIds">Optional asset identifiers to exclude from the results, compared without regard to case.</param>
+        /// <returns>The matching assets, excluding the specified identifiers.</returns>
+        /// <exception cref="ArgumentNullException">The repository is null.</exception>
+        /// <exception cref="ArgumentException">The rack reference does not contain a valid, non-empty GUID.</exception>
+        public static IEnumerable<Asset> ReadByRackIdentifier(
+            this IReadableRepository<Asset> repository,
+            SdmObjectReference<Rack> rackReference,
+            IEnumerable<string> excludeAssetIds = null)
+        {
+            return ReadByRackIdentifier(repository, rackReference.Identifier, excludeAssetIds);
         }
 
         /// <summary>
