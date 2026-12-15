@@ -249,6 +249,36 @@ namespace SDM.AssetManagement.Tests.Assets
             persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
         }
 
+        [DataTestMethod]
+        [DataRow(State.Installed)]
+        [DataRow(State.InService)]
+        [DataRow(State.Disposed)]
+        public void Exit_ToLocationLockedState_SavesLocationBeforeTransitionAndOnlyOnce(State target)
+        {
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, NewRoom());
+            var calls = new List<string>();
+            var repo = Intercept(
+                new Fault("Update", a => Record(calls, "Update", a)),
+                new Fault("TransitionToInternal", a => Record(calls, "Transition", a)));
+
+            repo.TransitionTo(asset, target);
+
+            calls[0].Should().Be($"Update:{State.InTransit}:{destination}:{AssetSaveFlags.SkipLocationEditGuard | AssetSaveFlags.SkipDestinationRequired}");
+            calls[1].Should().StartWith("Transition:" + State.InTransit);
+            calls.Count(c => c.StartsWith("Update")).Should().Be(1);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(target);
+            persisted.Location.RoomId.Identifier.Should().Be(destination);
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        private static bool Record(List<string> calls, string method, Asset asset)
+        {
+            calls.Add($"{method}:{asset.State}:{asset.Location.RoomId.Identifier}:{asset.SaveFlags}");
+            return false;
+        }
+
         [TestMethod]
         public void Exit_WhenLocationSaveFails_CompensatesBackToInTransit()
         {
@@ -270,7 +300,8 @@ namespace SDM.AssetManagement.Tests.Assets
         public void Exit_WhenMultiHopFailsAfterCommit_CompensatesBackToInTransit()
         {
             var destination = NewRoom();
-            var asset = CreateInTransit(destination);
+            var origin = NewRoom();
+            var asset = CreateInTransit(destination, origin);
             var repo = Intercept(new Fault("TransitionToInternal", a => a.State == State.InTransit, afterProceeding: true));
 
             Action act = () => repo.TransitionTo(asset, State.InService);
@@ -278,6 +309,7 @@ namespace SDM.AssetManagement.Tests.Assets
             act.Should().Throw<InvalidOperationException>().WithMessage("*restored to 'InTransit'*");
             var persisted = Read(asset.Identifier);
             persisted.State.Should().Be(State.InTransit);
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
             persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
         }
 

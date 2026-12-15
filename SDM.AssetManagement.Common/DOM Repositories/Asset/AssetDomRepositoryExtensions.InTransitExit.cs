@@ -13,16 +13,24 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
     {
         private const AssetSaveFlags InTransitExitFlags = AssetSaveFlags.SkipLocationEditGuard | AssetSaveFlags.SkipDestinationRequired;
 
+        // States in which the consumer DOM behavior makes the Asset Location fields read-only.
+        private static readonly System.Collections.Generic.HashSet<SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> LocationLockedStates = new System.Collections.Generic.HashSet<SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum>
+        {
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Installed,
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InService,
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed,
+        };
+
         /// <summary>
         /// Leaves the In Transit state: Location takes the Destination, Destination is cleared.
-        /// Not Available wipes both. Disposed saves the location before the (terminal) transition.
+        /// Not Available wipes both. Installed, In Service and Disposed lock the location, so it is saved before the transition.
         /// The Location/Destination snapshot is restored, and the asset moved back to In Transit when the state
         /// machine allows it, if a step fails after something was committed.
         /// </summary>
         private static Asset ExitInTransit(IAssetRepository repository, Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             var wipe = newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable;
-            var disposing = newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed;
+            var locksLocation = LocationLockedStates.Contains(newState);
 
             var locationSnapshot = CopyLocation(asset.Location, new AssetLocation());
             var destinationSnapshot = CopyLocation(asset.DestinationLocation, new AssetLocation());
@@ -46,15 +54,15 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
             try
             {
-                if (disposing)
+                if (locksLocation)
                 {
-                    // Location is read-only once disposed, so it has to be saved first.
+                    // Location is read-only in the target state (including the Installed hop towards In Service), so it has to be saved first.
                     current = SaveLocations(repository, asset, destinationSnapshot, InTransitExitFlags);
                 }
 
                 current = repository.TransitionToInternal(current, newState);
 
-                return disposing
+                return locksLocation
                     ? current
                     : SaveLocations(repository, current, wipe ? null : destinationSnapshot, AssetSaveFlags.SkipLocationEditGuard);
             }
