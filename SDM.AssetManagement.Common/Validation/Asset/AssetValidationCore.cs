@@ -92,7 +92,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             // State permission check - early return if fails
-            if (!AssetValidationHandler.IsLocationChangeAllowed(asset, out var permissionResult))
+            if (!asset.SaveFlags.HasFlag(AssetSaveFlags.SkipLocationEditGuard)
+                && !AssetValidationHandler.IsLocationChangeAllowed(asset, out var permissionResult))
             {
                 return permissionResult; // Cannot edit location in current state
             }
@@ -181,6 +182,11 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             // If we reached here, at least one field changed - check for mandatory/warning validation
+            if (asset.SaveFlags.HasFlag(AssetSaveFlags.SkipDestinationRequired) && asset.DestinationLocation.IsEmpty)
+            {
+                return result;
+            }
+
             var destinationLocationResult = AssetValidationHandler.ValidateDestinationLocation(asset);
             result.AddFrom(destinationLocationResult);
 
