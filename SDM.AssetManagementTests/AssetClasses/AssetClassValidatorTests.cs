@@ -339,6 +339,25 @@ namespace SDM.AssetManagement.Tests.AssetClasses
         }
 
         [TestMethod]
+        public void ValidateBulk_WithKnownAndUnknownManufacturers_ShouldReportOnlyTheMissingManufacturer()
+        {
+            _helper.PopulateWithDemoData(upTo: DemoDataLayer.DeviceTypes);
+            var deviceType = _helper.TestData.NonPowerProviderDeviceType();
+            var known = PeopleApiMock.NewManufacturer();
+            var validator = _helper.CreateAssetClassValidator(PeopleApiMock.WithOrganizations(known.Identifier));
+            var assetClasses = new List<AssetClass>
+            {
+                new AssetClass { Name = "Known Manufacturer Class", Manufacturer = known, DeviceTypeId = new SdmObjectReference<DeviceType>(deviceType.Identifier), HeightU = 1 },
+                new AssetClass { Name = "Unknown Manufacturer Class", Manufacturer = PeopleApiMock.NewManufacturer(), DeviceTypeId = new SdmObjectReference<DeviceType>(deviceType.Identifier), HeightU = 1 },
+            };
+
+            var results = validator.ValidateBulk(assetClasses, RepositoryAction.Create);
+
+            results[0].FailureReasons.Should().NotContain(reason => reason.ToString().Contains("manufacturer", StringComparison.OrdinalIgnoreCase));
+            results[1].FailureReasons.Should().Contain(reason => reason.ToString().Contains("manufacturer", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [TestMethod]
         public void Validate_WithNonExistingDeviceTypeGuid_ShouldReturnInvalid()
         {
             var missingId = Guid.NewGuid().ToString();

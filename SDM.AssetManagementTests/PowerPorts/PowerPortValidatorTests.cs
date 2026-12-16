@@ -103,6 +103,22 @@ namespace SDM.AssetManagement.Tests.PowerPorts
         }
 
         [TestMethod]
+        public void ValidateBulk_WithPortsOnDifferentAssets_ShouldOnlyReportTheMatchingAssetConflict()
+        {
+            Helper.AssetManagement.PowerPorts.Create(CreatePowerPort(1));
+            var otherAsset = Helper.TestData.Assets.First(a => a.Identifier != asset.Identifier);
+            var matchingOtherAsset = CreatePowerPort(1);
+            matchingOtherAsset.Asset = new SdmObjectReference<Asset>(otherAsset.Identifier);
+
+            var results = Helper.AssetManagement.PowerPortValidator.ValidateBulk(
+                new List<PowerPort> { CreatePowerPort(1), matchingOtherAsset }, RepositoryAction.Create);
+
+            results[0].IsValid.Should().BeFalse();
+            results[0].GetFailReason(PowerPortValidationField.PortNumber).Should().Contain("Duplicate Power Port number");
+            results[1].IsValid.Should().BeTrue(results[1].GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
         public void Validate_WithSamePortNumberAsSavedEntry_ShouldReturnValid()
         {
             var saved = CreatePowerPort(1);

@@ -257,7 +257,7 @@ Shared sections inside this module: `Holders` and `Attachment` are linked by bot
 **Entity rules:**
 
 - `no-db` At most one of ParentAsset, Rack, Desk, Container, Room may be set in `Location`, and likewise in `DestinationLocation`.
-- `no-db` `Location` is editable only when the asset is new or State ∈ {Available, InPlanning, BuildPlanReady, InRepair}. `Disposed` is excluded because the DOM makes the Location fields read-only there.
+- `no-db` `Location` is editable only when the asset is new or State ∈ {Available, InPlanning, BuildPlanReady, InRepair}. `Installed`, `InService` and `Disposed` are excluded because the DOM makes the Location fields read-only there. Leaving `InTransit` therefore saves the new Location (the former Destination) **before** transitioning into one of these states, and **after** transitioning into any other state.
 - `no-db` `DestinationLocation` is editable only when State = InTransit, and is mandatory when State = InTransit.
 - `no-db` Installation info (InstallationDate + InstallationUserId) is editable only when the asset is new or its original State ∉ {Installed, InService, Disposed}; both must be set before the transition to Installed.
 - `db` Linked Data Ports and Power Ports are validated with the Data Port / Power Port rules (§3.6, §3.10).
@@ -2033,7 +2033,7 @@ flowchart LR
 - `InService` has a **one-way** arrow into the detours: an asset in service can go to transit or repair, but a detour never returns to `InService`. It returns to a path status and is re-installed.
 - `InTransit` and `InRepair` can move to each other.
 - `Disposed` is terminal and reachable only from `NotAvailable`, `InTransit` and `InRepair`.
-- The detours also change what is editable (see §3.1 Entity rules): `DestinationLocation` is mandatory and editable only while `InTransit`; `Location` is editable in `InRepair` (and in `Available`, `InPlanning`, `BuildPlanReady`; not in `Disposed`).
+- The detours also change what is editable (see §3.1 Entity rules): `DestinationLocation` is mandatory and editable only while `InTransit`; `Location` is editable in `InRepair` (and in `Available`, `InPlanning`, `BuildPlanReady`; not in `Installed`, `InService` or `Disposed`).
 
 Transition matrix (row = from, column = to; `●` = transition defined):
 

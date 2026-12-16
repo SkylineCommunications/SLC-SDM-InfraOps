@@ -13,10 +13,16 @@
         /// <summary>
         /// Transitions asset to a new state.
         /// Use this AFTER updating fields if the new state has different validation rules.
+        /// When leaving <c>In Transit</c> the Destination Location becomes the Location and the Destination Location is cleared
+        /// (Not Available clears both; Disposed saves the Location before the transition because it is read-only afterwards).
+        /// If a step fails after something was committed, the asset is moved back to <c>In Transit</c> with its original
+        /// Location and Destination Location when the state machine allows it.
         /// </summary>
         /// <param name="repository">The asset repository.</param>
         /// <param name="asset">The asset to transition.</param>
         /// <param name="newState">The new state to transition the asset to.</param>
+        /// <exception cref="Common.Exceptions.AssetTransitionValidationException">Leaving In Transit without a destination (except to Not Available), or the destination is not a valid placement.</exception>
+        /// <exception cref="InvalidOperationException">The asset has pending Location/Destination Location edits while leaving In Transit, or a step failed after the transition started.</exception>
         public static Asset TransitionTo(this IAssetRepository repository, Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
@@ -27,12 +33,20 @@
             }
 
             var initialState = asset.State;
+            var leavingInTransit = initialState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            if (leavingInTransit && (asset.Location.Changed || asset.DestinationLocation.Changed))
+            {
+                throw new InvalidOperationException("Cannot leave 'In Transit' with pending Location or Destination Location changes. Save them with Update first.");
+            }
+
             var changes = SdmChangeTracking.RevertFieldChanges(asset);
             ApplyChangesResult result;
 
             try
             {
-                asset = repository.TransitionToInternal(asset, newState);
+                asset = leavingInTransit
+                    ? ExitInTransit(repository, asset, newState)
+                    : repository.TransitionToInternal(asset, newState);
             }
             finally
             {
@@ -47,16 +61,6 @@
                 var skippedFields = string.Join(Environment.NewLine, result.Skipped.Select(s => $"{s.Change.FieldName} - Reason: {s.Reason}"));
                 throw new InvalidOperationException($"Failed to apply changes to the asset after transitioning to {newState}.{Environment.NewLine}Skipped fields:{Environment.NewLine}{skippedFields}");
             }
-
-            //TODO: ADD ASSERT OF destination location as location when move of extensions from solution is made
-            //if in transit save destination to location 
-            // logic to asset state transition from InTransit to another state, clear the location and set it to the destination location needs access to the facility manager
-            //if (initialState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit && newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
-            //{
-            //    ClearLocation(asset.Location);
-            //    asset.Location = asset.DestinationLocation;
-            //    asset.Destination = null;
-            //}
 
             return asset;
         }
@@ -81,6 +85,8 @@
         /// against the proposed field values. Only the path is checked again after the update.
         /// If the post-update path check or transition execution fails, the field update remains persisted.
         /// Use when you need to prepare the asset for the new state.
+        /// When leaving <c>In Transit</c> the Destination Location is saved with the update first, then moved into the
+        /// Location as described on <see cref="TransitionTo"/>.
         /// </summary>
         /// <param name="repository">The asset repository.</param>
         /// <param name="asset">The asset to update and transition.</param>
@@ -88,6 +94,16 @@
         public static Asset UpdateAndTransitionTo(this IAssetRepository repository, Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
+
+            if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit && newState != asset.State)
+            {
+                repository.EnsureTransitionAllowedInternal(asset, newState);
+
+                var updated = repository.Update(asset) ?? throw new InvalidOperationException("The update did not return an Asset.");
+                var exited = ExitInTransit(repository, updated, newState);
+                MarkStateChange(exited, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                return exited;
+            }
 
             return repository.UpdateAndTransitionToInternal(asset, newState, repository.Update);
         }
