@@ -149,6 +149,10 @@ Because every change carries its section path, fields with the same name on diff
 
 Changing an Asset's State is a repository operation because the state is not a normal field. A transition re-creates the Asset from the stored instance, so pending field edits would be lost. The transition code therefore captures them first and re-applies them afterwards.
 
+The diagram describes ordinary transitions. Entering In Transit additionally validates the proposed
+destination on a detached candidate before the transition, then saves that destination. Only other
+pending edits are reapplied as unsaved changes. See [CAN-003 §5](CAN-003-repository-and-middleware-pipeline.md#5-validation).
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -174,7 +178,7 @@ sequenceDiagram
 
 | Operation | Order | If the second step fails |
 |---|---|---|
-| `TransitionTo` | Transition only; pending edits are carried across (diagram above). | — |
+| `TransitionTo` | Normally transitions only and carries pending edits across. On entry to In Transit, prevalidates and saves the destination, while carrying other edits across. | On entry, destination save failure can leave the asset In Transit; re-read before retrying. |
 | `UpdateAndTransitionTo` | Checks the transition path first, then updates the fields, then transitions. | The field update **stays persisted**; the state is unchanged. |
 | `TransitionAndUpdate` | Transitions first, then updates the fields. | The transition **stays persisted**; the field update is not applied. |
 
@@ -202,7 +206,7 @@ After a transition the Asset reports a State change from the previous state to t
 | A change report is a diff against the last baseline, not an audit. After `ResetChangeTracking` or a read, earlier edits are gone. | [Certain] |
 | A state transition keeps the caller's pending edits, but applies them again through the public setters. A target that rejects an edit (read-only, missing) makes the transition throw **after** the transition has persisted. | [Certain] |
 | `UpdateAndTransitionTo` and `TransitionAndUpdate` are two writes, not one. Whichever runs second can fail with the first already persisted. | [Certain] |
-| Moving the destination location into the main location when an Asset leaves *In Transit* is **not implemented**. A commented-out block in the transition code sketches it. | [Certain] |
+| Leaving In Transit moves the saved destination into the actual location, except Not Available clears both; the exit path performs its own preflight and attempts recovery on partial failure. | [Certain] |
 | `Asset` has an `Id` property that nothing reads or writes; the entity identity is `Identifier` ([CAN-001 §13](CAN-001-dom-structure.md#13-known-deviations-flagged-not-fixed)). | [Certain] |
 | Tracked-field types: only value types and strings. A new field of another reference type needs a list tracker or a section-detail. | [Certain] |
 | Changed-only validation relies on this mechanism: if a setter bypasses the tracker, validation skips the field ([CAN-003 §5](CAN-003-repository-and-middleware-pipeline.md#5-validation), V2). | [Certain] |

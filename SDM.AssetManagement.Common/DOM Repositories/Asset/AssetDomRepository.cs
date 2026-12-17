@@ -38,11 +38,10 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             Func<Asset, Asset> update);
 
         /// <summary>
-        /// Infrastructure hook for leaving In Transit. Runs the full Update validation (honouring the asset's
-        /// internal save flags) on a candidate without writing, so placement problems surface before any transition.
+        /// Runs Update validation on a candidate without writing, honouring its internal save flags.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        void EnsureInTransitExitValidInternal(Asset candidate);
+        void EnsureAssetUpdateValidInternal(Asset candidate);
     }
 
     internal partial class AssetDomRepository : IAssetRepository
@@ -84,7 +83,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             return transitioned;
         }
 
-        public void EnsureInTransitExitValidInternal(Asset candidate)
+        public void EnsureAssetUpdateValidInternal(Asset candidate)
         {
             if (candidate == null) throw new ArgumentNullException(nameof(candidate));
 

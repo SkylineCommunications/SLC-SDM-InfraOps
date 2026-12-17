@@ -115,7 +115,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
                 CopyLocation(new AssetLocation(), asset.DestinationLocation);
                 asset.SaveFlags = InTransitExitFlags;
 
-                repository.EnsureInTransitExitValidInternal(asset);
+                repository.EnsureAssetUpdateValidInternal(asset);
             }
             finally
             {

@@ -2395,6 +2395,32 @@
                 .WithMessage("*Device Type must have a Hierarchy Role*");
         }
 
+        [TestMethod]
+        public void TransitionToInTransit_ChecksHolderCompatibilityButNotOccupancy()
+        {
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("ENTRY-OCCUPANT", cardClass, parent, 1));
+            var asset = Helper.AssetManagement.Assets.Create(new Asset
+            {
+                AssetID = "ENTRY-HOLDER",
+                Name = "Entry holder",
+                AssetClassId = new SdmObjectReference<AssetClass>(cardClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available,
+            });
+            asset.DestinationLocation.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            asset.DestinationLocation.HolderNumber = 2;
+
+            Action invalid = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            invalid.Should().Throw<Exception>().WithMessage("*does not have a holder*");
+            Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            asset.DestinationLocation.HolderNumber = 1;
+            var result = Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            result.DestinationLocation.HolderNumber.Should().Be(1);
+        }
+
         private Asset CreateParentWithHolders(params (long Slot, SlcAsset_Management.Enums.HierarchyRoleEnum Role)[] holders)
         {
             return Helper.AssetManagement.Assets.Create(new Asset

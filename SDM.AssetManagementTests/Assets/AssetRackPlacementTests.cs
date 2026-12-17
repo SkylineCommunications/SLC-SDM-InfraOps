@@ -16,6 +16,7 @@ namespace SDM.AssetManagement.Tests.Assets
 
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations;
     using Skyline.DataMiner.SDM.AssetManagement.Helpers;
@@ -681,6 +682,42 @@ namespace SDM.AssetManagement.Tests.Assets
             var results = new PlacementValidator(Helper.CreateEntityLoader()).ValidateBulkPlacements(assets);
 
             results.Should().OnlyContain(result => result.IsValid);
+        }
+
+        [TestMethod]
+        public void TransitionToInTransit_ChecksDestinationBoundsButNotOccupancyOrReservations()
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("ENTRY-OCCUPANT", assetClass, rack, 3));
+            Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 6));
+
+            foreach (var position in new[] { 3, 6, 11 })
+            {
+                var asset = Helper.AssetManagement.Assets.Create(new Asset
+                {
+                    Name = $"Entry destination {position}",
+                    AssetID = $"ENTRY-{position}",
+                    AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                    State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available,
+                });
+                asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+                asset.DestinationLocation.RackPosition = position;
+                asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+
+                if (position == 11)
+                {
+                    Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                    act.Should().Throw<AssetTransitionValidationException>().WithMessage("*beyond rack boundaries*");
+                    Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                        .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+                }
+                else
+                {
+                    var result = Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                    result.DestinationLocation.RackPosition.Should().Be(position);
+                }
+            }
         }
 
         [TestMethod]

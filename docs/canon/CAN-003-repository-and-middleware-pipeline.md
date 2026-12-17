@@ -182,6 +182,19 @@ Conventions that hold for every module [Certain]:
 | V8 | Asset and Asset Class validate status transitions in their repositories, not in middleware. The public `ValidateTransition` pre-check uses the same state-machine tables; Asset also checks entry requirements along the path. Same-state requests skip transition validation and execution. For a real transition the repository requires a `TransitionValidatorBase<T, TState>`; the API helper wires it on fresh repositories, and a raw repository without one rejects the transition but still supports CRUD. Asset `UpdateAndTransitionTo` validates rules once before updating through middleware, then checks the updated Asset's path before executing privately. A failure after the update can leave the edit persisted. Asset Class → Deprecated is blocked while non-Disposed Assets use it; Asset → Disposed is blocked while other Assets are in, or moving into, its holders. Missing dependency-query context produces a distinct validation reason rather than reporting a dependency that could not be verified. | state machine, `AssetTransitionValidator`, `TransitionValidatorBase`, `TransitionValidator` property |
 | V9 | Single-entity "is this id free" helpers (`IsRackIdValid(string)`, `IsAssetClassNameValid(string)` …) exist for real-time UI checks; they issue one query per call and are not used by the bulk path. | `*Validator` |
 
+For an Asset entering In Transit through `TransitionTo`, a nonempty destination is required. Before any
+write, SDM validates a detached In Transit candidate with the same update validator used for saving the
+destination, including reference existence, rack bounds and holder compatibility. Destinations are
+tentative: these checks do not reject occupied rack space, occupied holder slots or reservations.
+After the transition, SDM saves the destination through middleware, which validates it again. The
+preflight is a snapshot, not a reservation or an atomic guarantee.
+
+The transition and destination update are separate writes. If the update fails, the transition may
+already be persisted; the exception instructs the caller to re-read before retrying. Other pending edits
+remain unsaved on the returned Asset. Same-state `TransitionTo` requests remain no-ops; destination
+updates while already In Transit use the normal update path. Leaving In Transit retains its separate
+preflight and location handling.
+
 Rules that apply when adding or changing a validated field:
 
 | # | Rule | Enforced by |

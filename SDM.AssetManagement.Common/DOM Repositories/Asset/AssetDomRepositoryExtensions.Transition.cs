@@ -5,8 +5,10 @@
 
     using SharedMappers.DomIds;
 
-    using Skyline.DataMiner.SDM.AssetManagement.Common.Extensions;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.Utils.InfraOps.Common.Fields;
+    using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
     public static partial class AssetDomRepositoryExtensions
     {
@@ -17,11 +19,13 @@
         /// (Not Available clears both; Disposed saves the Location before the transition because it is read-only afterwards).
         /// If a step fails after something was committed, the asset is moved back to <c>In Transit</c> with its original
         /// Location and Destination Location when the state machine allows it.
+        /// When entering <c>In Transit</c>, the destination is validated before the transition and saved afterwards.
+        /// If that save fails, the transition may already be persisted.
         /// </summary>
         /// <param name="repository">The asset repository.</param>
         /// <param name="asset">The asset to transition.</param>
         /// <param name="newState">The new state to transition the asset to.</param>
-        /// <exception cref="Common.Exceptions.AssetTransitionValidationException">Leaving In Transit without a destination (except to Not Available), or the destination is not a valid placement.</exception>
+        /// <exception cref="Common.Exceptions.AssetTransitionValidationException">The destination is missing or invalid for entry or exit (except an exit to Not Available).</exception>
         /// <exception cref="InvalidOperationException">The asset has pending Location/Destination Location edits while leaving In Transit, or a step failed after the transition started.</exception>
         public static Asset TransitionTo(this IAssetRepository repository, Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
@@ -34,24 +38,38 @@
 
             var initialState = asset.State;
             var leavingInTransit = initialState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            var enteringInTransit = newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
             if (leavingInTransit && (asset.Location.Changed || asset.DestinationLocation.Changed))
             {
                 throw new InvalidOperationException("Cannot leave 'In Transit' with pending Location or Destination Location changes. Save them with Update first.");
             }
 
+            var destinationSnapshot = enteringInTransit ? CopyLocation(asset.DestinationLocation, new AssetLocation()) : null;
             var changes = SdmChangeTracking.RevertFieldChanges(asset);
             ApplyChangesResult result;
+            var destinationLocationSaved = false;
 
             try
             {
-                asset = leavingInTransit
-                    ? ExitInTransit(repository, asset, newState)
-                    : repository.TransitionToInternal(asset, newState);
+                if (leavingInTransit)
+                {
+                    asset = ExitInTransit(repository, asset, newState);
+                }
+                else if (enteringInTransit)
+                {
+                    asset = EnterInTransit(repository, asset, newState, destinationSnapshot);
+                    destinationLocationSaved = true;
+                }
+                else
+                {
+                    asset = repository.TransitionToInternal(asset, newState);
+                }
             }
             finally
             {
-
-                result = SdmChangeTracking.ApplyFieldChanges(asset, changes);
+                result = SdmChangeTracking.ApplyFieldChanges(asset, destinationLocationSaved
+                    ? changes.Where(change => change.Section != nameof(Asset.DestinationLocation))
+                    : changes);
             }
 
             MarkStateChange(asset, initialState);
@@ -60,6 +78,42 @@
             {
                 var skippedFields = string.Join(Environment.NewLine, result.Skipped.Select(s => $"{s.Change.FieldName} - Reason: {s.Reason}"));
                 throw new InvalidOperationException($"Failed to apply changes to the asset after transitioning to {newState}.{Environment.NewLine}Skipped fields:{Environment.NewLine}{skippedFields}");
+            }
+
+            return asset;
+        }
+
+        private static Asset EnterInTransit(
+            IAssetRepository repository,
+            Asset asset,
+            SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState,
+            AssetLocation destination)
+        {
+            if (destination.IsEmpty)
+            {
+                var validation = new ValidationResult();
+                validation.AddFailReason(AssetValidationHandler.AssetValidationField.DestinationLocation, "Destination Location is required to enter the 'In Transit' state.");
+                throw new AssetTransitionValidationException(validation);
+            }
+
+            var candidate = repository.ReadByIdentifier(asset.Identifier)
+                ?? throw new InvalidOperationException($"Asset '{asset.Identifier}' was not found.");
+            CopyLocation(new AssetLocation(), candidate.DestinationLocation);
+            candidate.DestinationLocation.ResetChangeTracking();
+            CopyLocation(destination, candidate.DestinationLocation);
+            candidate.State = newState;
+            repository.EnsureAssetUpdateValidInternal(candidate);
+
+            asset = repository.TransitionToInternal(asset, newState);
+            CopyLocation(destination, asset.DestinationLocation);
+            try
+            {
+                asset = repository.Update(asset)
+                    ?? throw new InvalidOperationException("The update did not return an Asset.");
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"Asset '{asset.Identifier}' entered 'In Transit', but saving its Destination Location could not be confirmed. Re-read the asset before retrying.", ex);
             }
 
             return asset;
@@ -123,7 +177,19 @@
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
 
+            var enteringInTransit = asset.State != newState
+                && newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
             asset = AssetDomRepositoryExtensions.TransitionTo(repository, asset, newState);
+
+            if (enteringInTransit && !SdmChangeTracking.GetFieldChanges(asset)
+                .Any(change =>
+                {
+                    var isStateChange = change.Section == null && change.FieldName == nameof(Asset.State);
+                    return !isStateChange;
+                }))
+            {
+                return asset;
+            }
 
             return repository.Update(asset);
         }
