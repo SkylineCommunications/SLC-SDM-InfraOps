@@ -43,7 +43,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             }
 
             repository.EnsureTransitionAllowedInternal(asset, newState);
-
+         
             if (!wipe)
             {
                 PreflightInTransitExit(repository, asset, locationSnapshot, destinationSnapshot);
