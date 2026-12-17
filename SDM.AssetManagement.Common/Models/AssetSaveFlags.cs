@@ -16,5 +16,11 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
 
         /// <summary>Allows an empty DestinationLocation while the asset is still In Transit.</summary>
         SkipDestinationRequired = 1 << 1,
+
+        /// <summary>Validates the actual location even when its fields are unchanged.</summary>
+        ForceActualLocationValidation = 1 << 2,
+
+        /// <summary>Validates the destination location even when its fields are unchanged.</summary>
+        ForceDestinationLocationValidation = 1 << 3,
     }
 }

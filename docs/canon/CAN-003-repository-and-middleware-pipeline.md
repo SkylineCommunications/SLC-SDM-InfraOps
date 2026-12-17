@@ -183,17 +183,27 @@ Conventions that hold for every module [Certain]:
 | V9 | Single-entity "is this id free" helpers (`IsRackIdValid(string)`, `IsAssetClassNameValid(string)` …) exist for real-time UI checks; they issue one query per call and are not used by the bulk path. | `*Validator` |
 
 For an Asset entering In Transit through `TransitionTo`, a nonempty destination is required. Before any
-write, SDM validates a detached In Transit candidate with the same update validator used for saving the
-destination, including reference existence, rack bounds and holder compatibility. Destinations are
-tentative: these checks do not reject occupied rack space, occupied holder slots or reservations.
-After the transition, SDM saves the destination through middleware, which validates it again. The
-preflight is a snapshot, not a reservation or an atomic guarantee.
+write, SDM temporarily applies the proposed destination and In Transit state to the Asset after reverting
+pending edits, and runs the same update validator used for saving the destination, including reference
+existence, rack bounds and holder compatibility. The Asset's original state and destination tracking are
+restored before the transition. Prevalidation uses the values loaded by the caller, which may be stale.
+Destinations are tentative: these checks do not reject occupied rack space, occupied holder slots or
+reservations. Entry forces the destination checks even when its values are unchanged, both before the
+transition and when saving through middleware. The preflight is a snapshot, not a reservation or an
+atomic guarantee.
 
 The transition and destination update are separate writes. If the update fails, the transition may
 already be persisted; the exception instructs the caller to re-read before retrying. Other pending edits
 remain unsaved on the returned Asset. Same-state `TransitionTo` requests remain no-ops; destination
-updates while already In Transit use the normal update path. Leaving In Transit retains its separate
-preflight and location handling.
+updates while already In Transit use the normal update path. When leaving In Transit, the proposed
+destination becomes the actual location and pending actual-location edits are discarded; Not Available
+clears both. Exit preflight validates the target state with the proposed destination as the actual
+location and the destination cleared. It forces location checks again when saving, including actual
+location references when the save occurs before leaving In Transit. This applies even when the proposed
+destination matches the original location; other unchanged fields are not forced. Recovery after partial
+failure is best-effort. `UpdateAndTransitionTo` still
+validates and saves its other pending edits and the destination first, even when exiting to Not Available;
+that update may remain persisted if exit fails.
 
 Rules that apply when adding or changing a validated field:
 

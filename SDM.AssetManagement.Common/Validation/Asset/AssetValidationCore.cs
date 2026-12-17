@@ -86,8 +86,10 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         /// </summary>
         private ValidationResult ValidateLocationBusinessRules(Asset asset)
         {
+            var forceLocationValidation = asset.SaveFlags.HasFlag(AssetSaveFlags.ForceActualLocationValidation);
+
             // Early return if Location hasn't changed at all
-            if (!HasLocationChanged(asset))
+            if (!forceLocationValidation && !HasLocationChanged(asset))
             {
                 return new ValidationResult();
             }
@@ -109,15 +111,15 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             // Parent asset holder - basic logic validation only
-            if (asset.ShouldValidateAny(asset.Location.ParentAssetField, asset.Location.HolderNumberField)
+            if ((forceLocationValidation || asset.ShouldValidateAny(asset.Location.ParentAssetField, asset.Location.HolderNumberField))
                 && asset.AssetClassId.HasValue()
                 && !AssetValidationHandler.IsParentAssetHolderValid(asset, out var parentResult))
                 validations.Add(parentResult);
 
             // Rack position - basic logic validation only
-            if (asset.ShouldValidateAny(asset.Location.RackIdField,
+            if ((forceLocationValidation || asset.ShouldValidateAny(asset.Location.RackIdField,
                  asset.Location.RackPositionField,
-                 asset.Location.SideField)
+                 asset.Location.SideField))
                 && asset.AssetClassId.HasValue()
                 && !AssetValidationHandler.IsRackPositionValid(asset, out var rackResult))
                 validations.Add(rackResult);
@@ -170,9 +172,10 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         private ValidationResult ValidateDestinationLocationBusinessRules(Asset asset)
         {
             var result = new ValidationResult();
+            var forceDestinationValidation = asset.SaveFlags.HasFlag(AssetSaveFlags.ForceDestinationLocationValidation);
 
             // Early return if DestinationLocation hasn't changed at all
-            if (!HasDestinationLocationChanged(asset) && !asset.StateField.Changed)
+            if (!forceDestinationValidation && !HasDestinationLocationChanged(asset) && !asset.StateField.Changed)
             {
                 return result;
             }
@@ -207,14 +210,14 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
             }
 
             // Destination parent asset holder - basic logic validation only
-            if (asset.ShouldValidateAny(asset.DestinationLocation.ParentAssetField, asset.DestinationLocation.HolderNumberField)
+            if ((forceDestinationValidation || asset.ShouldValidateAny(asset.DestinationLocation.ParentAssetField, asset.DestinationLocation.HolderNumberField))
                 && !AssetValidationHandler.IsDestinationParentAssetHolderValid(asset, out var parentResult))
                 validations.Add(parentResult);
 
             // Destination rack position - basic logic validation only
-            if (asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
+            if ((forceDestinationValidation || asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
                 asset.DestinationLocation.RackPositionField,
-                asset.DestinationLocation.SideField)
+                asset.DestinationLocation.SideField))
                 && !AssetValidationHandler.IsDestinationRackPositionValid(asset, out var rackResult))
                 validations.Add(rackResult);
 
@@ -338,7 +341,8 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                     }
                 }
 
-                if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
+                if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit
+                    && !asset.SaveFlags.HasFlag(AssetSaveFlags.ForceActualLocationValidation))
                 {
                     ValidateLocationReferences(asset.DestinationLocation, true, locationLookups, results[idx]);
                 }
@@ -353,11 +357,16 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         private static bool ShouldCheckDestinationAssetClass(Asset asset)
         {
+            var forceDestinationRack = asset.SaveFlags.HasFlag(AssetSaveFlags.ForceDestinationLocationValidation)
+                && (asset.DestinationLocation.RackId.HasValue()
+                    || asset.DestinationLocation.RackPosition != null
+                    || asset.DestinationLocation.Side != null);
             return asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit
-                && (HasDestinationLocationChanged(asset) || asset.StateField.Changed)
-                && asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
-                    asset.DestinationLocation.RackPositionField,
-                    asset.DestinationLocation.SideField);
+                && (forceDestinationRack
+                    || ((HasDestinationLocationChanged(asset) || asset.StateField.Changed)
+                        && asset.ShouldValidateAny(asset.DestinationLocation.RackIdField,
+                            asset.DestinationLocation.RackPositionField,
+                            asset.DestinationLocation.SideField)));
         }
 
         private LocationReferenceLookups BuildLocationReferenceLookups(List<Asset> assets)

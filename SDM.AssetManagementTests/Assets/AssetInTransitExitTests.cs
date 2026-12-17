@@ -133,6 +133,7 @@ namespace SDM.AssetManagement.Tests.Assets
             result.Name.Should().Be("unsaved name");
             result.GetChanges().Should().Contain(c => c.FieldName == "Name");
             result.DestinationLocation.Changed.Should().BeFalse();
+            result.SaveFlags.Should().Be(AssetSaveFlags.None);
             var persisted = Read(asset.Identifier);
             persisted.State.Should().Be(State.InTransit);
             persisted.DestinationLocation.RoomId.Identifier.Should().Be(room);
@@ -157,8 +158,12 @@ namespace SDM.AssetManagement.Tests.Assets
         {
             var asset = CreateAvailable();
             var missing = Guid.NewGuid().ToString();
+            AssetDomRepositoryExtensions.MarkStateChange(asset, State.NotAvailable);
             asset.Name = "unsaved name";
             asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(missing);
+            var destination = asset.DestinationLocation;
+            var stateIsSet = asset.StateField.IsSet;
+            var rackIsSet = asset.DestinationLocation.RackIdField.IsSet;
             var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
 
             var repo = Intercept(
@@ -168,8 +173,13 @@ namespace SDM.AssetManagement.Tests.Assets
 
             act.Should().Throw<AssetTransitionValidationException>().WithMessage("*does not exist*");
             asset.State.Should().Be(State.Available);
+            asset.StateField.IsSet.Should().Be(stateIsSet);
+            asset.StateField.Changed.Should().BeTrue();
             asset.Name.Should().Be("unsaved name");
+            asset.DestinationLocation.Should().BeSameAs(destination);
             asset.DestinationLocation.RoomId.Identifier.Should().Be(missing);
+            asset.DestinationLocation.RackIdField.IsSet.Should().Be(rackIsSet);
+            asset.SaveFlags.Should().Be(AssetSaveFlags.None);
             SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
             Read(asset.Identifier).State.Should().Be(State.Available);
         }
@@ -280,6 +290,39 @@ namespace SDM.AssetManagement.Tests.Assets
             result.SaveFlags.Should().Be(AssetSaveFlags.None);
         }
 
+        [DataTestMethod]
+        [DataRow(State.Available)]
+        [DataRow(State.Installed)]
+        [DataRow(State.Disposed)]
+        public void Exit_PreflightValidatesFinalStateWithUnchangedDestinationAsLocation(State target)
+        {
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, destination);
+            var validatedState = State.InTransit;
+            string validatedRoom = null;
+            var locationChanged = false;
+            var destinationEmpty = false;
+            var validationFlags = AssetSaveFlags.None;
+            var repo = Intercept(new Fault("EnsureAssetUpdateValidInternal", candidate =>
+            {
+                validatedState = candidate.State;
+                validatedRoom = candidate.Location.RoomId.Identifier;
+                locationChanged = candidate.Location.RoomIdField.Changed;
+                destinationEmpty = candidate.DestinationLocation.IsEmpty;
+                validationFlags = candidate.SaveFlags;
+                return false;
+            }));
+
+            var result = repo.TransitionTo(asset, target);
+
+            validatedState.Should().Be(target);
+            validatedRoom.Should().Be(destination);
+            locationChanged.Should().BeFalse();
+            destinationEmpty.Should().BeTrue();
+            validationFlags.Should().Be(AssetSaveFlags.SkipLocationEditGuard | AssetSaveFlags.ForceActualLocationValidation);
+            result.State.Should().Be(target);
+        }
+
         [TestMethod]
         public void Exit_ToNotAvailable_WipesLocationAndDestination()
         {
@@ -320,16 +363,224 @@ namespace SDM.AssetManagement.Tests.Assets
             Read(asset.Identifier).State.Should().Be(State.InTransit);
         }
 
-        [TestMethod]
-        public void Exit_WithPendingLocationEdit_Throws()
+        [DataTestMethod]
+        [DataRow(State.Available)]
+        [DataRow(State.Installed)]
+        [DataRow(State.Disposed)]
+        [DataRow(State.NotAvailable)]
+        public void Exit_WithPendingLocationEdits_UsesDestinationAndDiscardsLocation(State target)
         {
-            var asset = CreateInTransit(NewRoom());
-            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(NewRoom());
+            var asset = CreateInTransit(NewRoom(), NewRoom());
+            var originalName = asset.Name;
+            var destination = NewRoom();
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+            asset.Name = "unsaved name";
+
+            var result = Repo.TransitionTo(asset, target);
+
+            result.State.Should().Be(target);
+            result.Name.Should().Be("unsaved name");
+            result.GetChanges().Should().Contain(c => c.FieldName == "Name");
+            result.Location.Changed.Should().BeFalse();
+            result.DestinationLocation.Changed.Should().BeFalse();
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(target);
+            persisted.Name.Should().Be(originalName);
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
+            if (target == State.NotAvailable)
+            {
+                result.Location.IsEmpty.Should().BeTrue();
+                persisted.Location.IsEmpty.Should().BeTrue();
+            }
+            else
+            {
+                result.Location.RoomId.Identifier.Should().Be(destination);
+                persisted.Location.RoomId.Identifier.Should().Be(destination);
+            }
+        }
+
+        [TestMethod]
+        public void Exit_WithOnlyPendingLocationEdit_UsesSavedDestination()
+        {
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, NewRoom());
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+
+            var result = Repo.TransitionTo(asset, State.Available);
+
+            result.Location.RoomId.Identifier.Should().Be(destination);
+            result.Location.Changed.Should().BeFalse();
+            result.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void Exit_WithPendingDestinationCleared_FailsAndPreservesEdits()
+        {
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, NewRoom());
+            asset.DestinationLocation.RoomId = default;
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
 
             Action act = () => Repo.TransitionTo(asset, State.Available);
 
-            act.Should().Throw<InvalidOperationException>().WithMessage("*pending Location*");
+            act.Should().Throw<AssetTransitionValidationException>();
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+        }
+
+        [TestMethod]
+        public void Exit_ToNotAvailable_DiscardsInvalidPendingDestination()
+        {
+            var asset = CreateInTransit(NewRoom(), NewRoom());
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(Guid.NewGuid().ToString());
+
+            var result = Repo.TransitionTo(asset, State.NotAvailable);
+
+            result.Location.IsEmpty.Should().BeTrue();
+            result.DestinationLocation.IsEmpty.Should().BeTrue();
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.NotAvailable);
+            persisted.Location.IsEmpty.Should().BeTrue();
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void Exit_WithInvalidPendingDestination_PreservesAllPendingEdits()
+        {
+            var origin = NewRoom();
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, origin);
+            AssetDomRepositoryExtensions.MarkStateChange(asset, State.Available);
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(Guid.NewGuid().ToString());
+            asset.Name = "unsaved name";
+            var stateIsSet = asset.StateField.IsSet;
+            var locationRackIsSet = asset.Location.RackIdField.IsSet;
+            var destinationRackIsSet = asset.DestinationLocation.RackIdField.IsSet;
+            var location = asset.Location;
+            var destinationLocation = asset.DestinationLocation;
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(
+                new Fault("TransitionToInternal", _ => true),
+                new Fault("Update", _ => true));
+
+            Action act = () => repo.TransitionTo(asset, State.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>();
+            asset.State.Should().Be(State.InTransit);
+            asset.StateField.IsSet.Should().Be(stateIsSet);
+            asset.StateField.Changed.Should().BeTrue();
+            asset.Location.Should().BeSameAs(location);
+            asset.DestinationLocation.Should().BeSameAs(destinationLocation);
+            asset.Location.RackIdField.IsSet.Should().Be(locationRackIsSet);
+            asset.DestinationLocation.RackIdField.IsSet.Should().Be(destinationRackIsSet);
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+        }
+
+        [TestMethod]
+        public void Exit_WithUnchangedInvalidDestination_FailsBeforeAnyWrite()
+        {
+            var missingRoom = Guid.NewGuid().ToString();
+            var asset = new Asset
+            {
+                Name = "InTransit asset with missing destination",
+                AssetID = Guid.NewGuid().ToString(),
+                AssetClassId = new SdmObjectReference<AssetClass>(_assetClass.Identifier),
+                State = State.InTransit,
+                DestinationLocation = { RoomId = new SdmObjectReference<Room>(missingRoom) },
+            };
+            asset = new AssetDomRepository(_helper.Connection).Create(asset);
+            asset.DestinationLocation.Changed.Should().BeFalse();
+            var repo = Intercept(
+                new Fault("TransitionToInternal", _ => true),
+                new Fault("Update", _ => true));
+
+            Action act = () => repo.TransitionTo(asset, State.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*does not exist*");
+            asset.DestinationLocation.RoomId.Identifier.Should().Be(missingRoom);
+            asset.DestinationLocation.Changed.Should().BeFalse();
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(missingRoom);
+        }
+
+        [TestMethod]
+        public void Exit_ToInstalled_RechecksActualLocationReferenceDuringSave()
+        {
+            var destination = NewRoom();
+            var room = _helper.FacilityManagement.Rooms.Read(RoomExposers.Identifier.Equal(destination)).Single();
+            var asset = CreateInTransit(destination, NewRoom());
+            var deleted = false;
+            var repo = Intercept(new Fault("Update", _ =>
+            {
+                if (!deleted)
+                {
+                    deleted = true;
+                    _helper.FacilityManagement.Rooms.Delete(room);
+                }
+
+                return false;
+            }));
+
+            Action act = () => repo.TransitionTo(asset, State.Installed);
+
+            act.Should().Throw<Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Exceptions.ValidationException>()
+                .WithMessage("*does not exist*");
             Read(asset.Identifier).State.Should().Be(State.InTransit);
+        }
+
+        [TestMethod]
+        public void Exit_WithPendingLocations_WhenTransitionFails_RestoresOriginalLocationsAndEdits()
+        {
+            var origin = NewRoom();
+            var savedDestination = NewRoom();
+            var asset = CreateInTransit(savedDestination, origin);
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            var proposedDestination = NewRoom();
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(proposedDestination);
+            asset.Name = "unsaved name";
+            var locationRackIsSet = asset.Location.RackIdField.IsSet;
+            var destinationRackIsSet = asset.DestinationLocation.RackIdField.IsSet;
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("TransitionToInternal", a => a.State == State.InTransit && a.Location.RoomId.Identifier == proposedDestination));
+
+            Action act = () => repo.TransitionTo(asset, State.Disposed);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*restored to 'InTransit'*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            asset.Location.RackIdField.IsSet.Should().Be(locationRackIsSet);
+            asset.DestinationLocation.RackIdField.IsSet.Should().Be(destinationRackIsSet);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(savedDestination);
+        }
+
+        [TestMethod]
+        public void TransitionAndUpdate_FromInTransit_SavesOtherEditsAndDiscardsPendingLocation()
+        {
+            var asset = CreateInTransit(NewRoom(), NewRoom());
+            var destination = NewRoom();
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+            asset.Name = "updated name";
+
+            var result = Repo.TransitionAndUpdate(asset, State.Available);
+
+            result.Location.RoomId.Identifier.Should().Be(destination);
+            var persisted = Read(asset.Identifier);
+            persisted.Name.Should().Be("updated name");
+            persisted.Location.RoomId.Identifier.Should().Be(destination);
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
         }
 
         [TestMethod]
@@ -347,16 +598,101 @@ namespace SDM.AssetManagement.Tests.Assets
         [TestMethod]
         public void UpdateAndTransitionTo_FromInTransit_UsesTheUpdatedDestination()
         {
-            var asset = CreateInTransit(NewRoom());
+            var asset = CreateInTransit(NewRoom(), NewRoom());
             var newDestination = NewRoom();
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
             asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(newDestination);
+            asset.Name = "updated name";
 
             var result = Repo.UpdateAndTransitionTo(asset, State.Available);
 
             result.State.Should().Be(State.Available);
             var persisted = Read(asset.Identifier);
+            persisted.Name.Should().Be("updated name");
             persisted.Location.RoomId.Identifier.Should().Be(newDestination);
             persisted.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_FromInTransit_RechecksTransitionAfterUpdate()
+        {
+            var asset = CreateInTransit(NewRoom(), NewRoom());
+            var newDestination = NewRoom();
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(newDestination);
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var checks = 0;
+            var repo = Intercept(new Fault("EnsureTransitionAllowedInternal", _ => ++checks == 2));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.Available);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*Injected failure*");
+            checks.Should().Be(2);
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(newDestination);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_UpdateFailure_PreservesPendingEdits()
+        {
+            var origin = NewRoom();
+            var savedDestination = NewRoom();
+            var asset = CreateInTransit(savedDestination, origin);
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.Name = "unsaved name";
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("Update", _ => true));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.Available);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*Injected failure*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(savedDestination);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_NotAvailable_StillValidatesDestinationBeforeExit()
+        {
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, NewRoom());
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(Guid.NewGuid().ToString());
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+
+            Action act = () => Repo.UpdateAndTransitionTo(asset, State.NotAvailable);
+
+            act.Should().Throw<Exception>().WithMessage("*does not exist*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+        }
+
+        [TestMethod]
+        public void UpdateAndTransitionTo_ExitFailure_RestoresPendingLocationAndUpdatedDestination()
+        {
+            var origin = NewRoom();
+            var asset = CreateInTransit(NewRoom(), origin);
+            var newDestination = NewRoom();
+            asset.Location.RoomId = new SdmObjectReference<Room>(NewRoom());
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(newDestination);
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("TransitionToInternal", a => a.State == State.InTransit && a.Location.RoomId.Identifier == newDestination));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.Disposed);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*restored to 'InTransit'*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(newDestination);
         }
 
         [TestMethod]
@@ -418,7 +754,7 @@ namespace SDM.AssetManagement.Tests.Assets
 
             repo.TransitionTo(asset, target);
 
-            calls[0].Should().Be($"Update:{State.InTransit}:{destination}:{AssetSaveFlags.SkipLocationEditGuard | AssetSaveFlags.SkipDestinationRequired}");
+            calls[0].Should().Be($"Update:{State.InTransit}:{destination}:{AssetSaveFlags.SkipLocationEditGuard | AssetSaveFlags.SkipDestinationRequired | AssetSaveFlags.ForceActualLocationValidation}");
             calls[1].Should().StartWith("Transition:" + State.InTransit);
             calls.Count(c => c.StartsWith("Update")).Should().Be(1);
             var persisted = Read(asset.Identifier);
@@ -439,7 +775,7 @@ namespace SDM.AssetManagement.Tests.Assets
             var origin = NewRoom();
             var destination = NewRoom();
             var asset = CreateInTransit(destination, origin);
-            var repo = Intercept(new Fault("Update", a => a.State == State.Available && a.SaveFlags == AssetSaveFlags.SkipLocationEditGuard));
+            var repo = Intercept(new Fault("Update", a => a.State == State.Available && a.SaveFlags.HasFlag(AssetSaveFlags.SkipLocationEditGuard)));
 
             Action act = () => repo.TransitionTo(asset, State.Available);
 
@@ -472,7 +808,7 @@ namespace SDM.AssetManagement.Tests.Assets
         {
             var asset = CreateInTransit(NewRoom());
             var repo = Intercept(
-                new Fault("Update", a => a.State == State.Available && a.SaveFlags == AssetSaveFlags.SkipLocationEditGuard),
+                new Fault("Update", a => a.State == State.Available && a.SaveFlags.HasFlag(AssetSaveFlags.SkipLocationEditGuard)),
                 new Fault("TransitionToInternal", a => a.State == State.Available));
 
             Action act = () => repo.TransitionTo(asset, State.Available);
