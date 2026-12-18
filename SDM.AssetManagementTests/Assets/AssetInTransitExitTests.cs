@@ -212,6 +212,153 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
+        public void Entry_UpdateAndTransitionTo_SavesOtherEditsBeforeTransition()
+        {
+            var asset = CreateAvailable();
+            var origin = NewRoom();
+            var destination = NewRoom();
+            asset.Name = "updated name";
+            asset.Location.RoomId = new SdmObjectReference<Room>(origin);
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+
+            var result = Repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            result.State.Should().Be(State.InTransit);
+            result.GetChanges().Should().Contain(c => c.FieldName == nameof(Asset.State));
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Name.Should().Be("updated name");
+            persisted.Location.RoomId.Identifier.Should().Be(origin);
+            persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+        }
+
+        [TestMethod]
+        public void Entry_UpdateAndTransitionTo_FromNotAvailable_SavesDestination()
+        {
+            var asset = Repo.TransitionTo(CreateAvailable(), State.NotAvailable);
+            var destination = NewRoom();
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+
+            var result = Repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            result.State.Should().Be(State.InTransit);
+            Read(asset.Identifier).DestinationLocation.RoomId.Identifier.Should().Be(destination);
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Entry_UpdateAndTransitionTo_InvalidDestination_LeavesOtherUpdatePersisted(bool missingReference)
+        {
+            var asset = CreateAvailable();
+            var destination = missingReference ? Guid.NewGuid().ToString() : null;
+            asset.Name = "updated name";
+            if (destination != null)
+            {
+                asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+            }
+
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var rackIsSet = asset.DestinationLocation.RackIdField.IsSet;
+            Action act = () => Repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            act.Should().Throw<AssetTransitionValidationException>();
+            asset.DestinationLocation.RackIdField.IsSet.Should().Be(rackIsSet);
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.Available);
+            persisted.Name.Should().Be("updated name");
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Entry_UpdateAndTransitionTo_UpdateFailure_RestoresDestinationTracking(bool afterCommit)
+        {
+            var asset = CreateAvailable();
+            var originalName = asset.Name;
+            asset.Name = "unsaved name";
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(NewRoom());
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var destination = asset.DestinationLocation;
+            var rackIsSet = destination.RackIdField.IsSet;
+            var repo = Intercept(new Fault("Update", a => a.State == State.Available, afterCommit));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*Injected failure*");
+            asset.DestinationLocation.Should().BeSameAs(destination);
+            destination.RackIdField.IsSet.Should().Be(rackIsSet);
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.Available);
+            persisted.Name.Should().Be(afterCommit ? "unsaved name" : originalName);
+        }
+
+        [TestMethod]
+        public void Entry_UpdateAndTransitionTo_BlockedTransition_DoesNotUpdate()
+        {
+            var asset = CreateAvailable();
+            var originalName = asset.Name;
+            asset.Name = "unsaved name";
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(NewRoom());
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("EnsureTransitionAllowedInternal", _ => true));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*Injected failure*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.Available);
+            persisted.Name.Should().Be(originalName);
+        }
+
+        [TestMethod]
+        public void Entry_UpdateAndTransitionTo_TransitionFailure_LeavesOtherUpdatePersisted()
+        {
+            var asset = CreateAvailable();
+            asset.Name = "updated name";
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(NewRoom());
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("TransitionToInternal", _ => true));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*Injected failure*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.Available);
+            persisted.Name.Should().Be("updated name");
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Entry_UpdateAndTransitionTo_DestinationSaveFailure_ReportsUncertainOutcome(bool afterCommit)
+        {
+            var asset = CreateAvailable();
+            var destination = NewRoom();
+            asset.Name = "updated name";
+            asset.DestinationLocation.RoomId = new SdmObjectReference<Room>(destination);
+            var changes = SdmChangeTracking.GetFieldChanges(asset).ToArray();
+            var repo = Intercept(new Fault("Update", a => a.State == State.InTransit, afterCommit));
+
+            Action act = () => repo.UpdateAndTransitionTo(asset, State.InTransit);
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*could not be confirmed*");
+            SdmChangeTracking.GetFieldChanges(asset).Should().BeEquivalentTo(changes);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.InTransit);
+            persisted.Name.Should().Be("updated name");
+            if (afterCommit)
+            {
+                persisted.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+            }
+        }
+
+        [TestMethod]
         public void Entry_DestinationSaveFailure_ReportsPersistedTransition()
         {
             var asset = CreateAvailable();

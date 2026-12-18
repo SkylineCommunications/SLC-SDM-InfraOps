@@ -183,7 +183,7 @@ sequenceDiagram
 | Operation | Order | If the second step fails |
 |---|---|---|
 | `TransitionTo` | Normally transitions only and carries pending edits across. In Transit entry and exit consume the proposed destination; exit discards pending actual location edits. | On entry, destination save failure can leave the asset In Transit; re-read before retrying. Exit recovery is best-effort. |
-| `UpdateAndTransitionTo` | Checks the transition path first, then updates the fields, then transitions. Exit discards pending actual location edits. | The field update can remain persisted if a later step fails; exit recovery is best-effort. |
+| `UpdateAndTransitionTo` | Checks the transition first, then updates the fields, then transitions. Entry sets the destination aside until after the first update; exit discards pending actual location edits. | The field update can remain persisted if a later step fails, including entry destination validation; exit recovery is best-effort. A write that throws may have committed. |
 | `TransitionAndUpdate` | Transitions first, then updates the fields. | The transition **stays persisted**; the field update is not applied. |
 
 After a transition the Asset reports a State change from the previous state to the new one, even though the state is already persisted. The code does this by setting State to the previous value, re-baselining, then setting the new value.

@@ -188,10 +188,12 @@
         }
 
         /// <summary>
-        /// Updates fields first, then transitions state. The transition path and business rules are prevalidated
-        /// against the proposed field values. Only the path is checked again after the update.
-        /// If the post-update path check or transition execution fails, the field update remains persisted.
+        /// Updates fields first, then transitions state. The transition path and business rules are checked
+        /// before the update and rechecked as required by the transition path.
+        /// If a later validation or transition step fails, the field update may remain persisted.
         /// Use when you need to prepare the asset for the new state.
+        /// When entering <c>In Transit</c>, the destination is set aside while other fields are updated, then
+        /// validated and saved through <see cref="TransitionTo"/>. A failed write may have persisted.
         /// When leaving <c>In Transit</c> pending Location edits are discarded. The Destination Location is saved with
         /// the update first, then moved into the Location as described on <see cref="TransitionTo"/>.
         /// </summary>
@@ -201,6 +203,32 @@
         public static Asset UpdateAndTransitionTo(this IAssetRepository repository, Asset asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             if (asset == null) throw new ArgumentNullException(nameof(asset));
+
+            if (asset.State != newState && newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
+            {
+                repository.EnsureTransitionAllowedInternal(asset, newState);
+
+                var destinationTracking = (AssetLocation)asset.DestinationLocation.Clone();
+                var identifier = asset.Identifier;
+                var previousState = asset.State;
+                try
+                {
+                    SdmChangeTracking.RevertFieldChanges(asset.DestinationLocation);
+                    var updated = repository.Update(asset) ?? throw new InvalidOperationException("The update did not return an Asset.");
+                    if (!String.Equals(updated.Identifier, identifier, StringComparison.OrdinalIgnoreCase) || updated.State != previousState)
+                    {
+                        throw new InvalidOperationException("The update returned a different Asset or source state than was validated.");
+                    }
+
+                    CopyLocation(destinationTracking, updated.DestinationLocation);
+                    return repository.TransitionTo(updated, newState);
+                }
+                catch
+                {
+                    asset.DestinationLocation.RestoreChangeTracking(destinationTracking);
+                    throw;
+                }
+            }
 
             if (asset.State == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit && newState != asset.State)
             {
@@ -250,11 +278,12 @@
                 && newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
             asset = AssetDomRepositoryExtensions.TransitionTo(repository, asset, newState);
 
-            if (enteringInTransit && !SdmChangeTracking.GetFieldChanges(asset)
-                .Any(change =>
+            // Entry already saved the destination; skip an empty second write.
+            if (enteringInTransit && SdmChangeTracking.GetFieldChanges(asset)
+                .All(change =>
                 {
                     var isStateChange = change.Section == null && change.FieldName == nameof(Asset.State);
-                    return !isStateChange;
+                    return isStateChange;
                 }))
             {
                 return asset;

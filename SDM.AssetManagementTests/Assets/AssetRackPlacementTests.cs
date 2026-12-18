@@ -686,8 +686,10 @@ namespace SDM.AssetManagement.Tests.Assets
             results.Should().OnlyContain(result => result.IsValid);
         }
 
-        [TestMethod]
-        public void TransitionToInTransit_ChecksDestinationBoundsButNotOccupancyOrReservations()
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Entry_ChecksDestinationBoundsButNotOccupancyOrReservations(bool updateFirst)
         {
             var rack = CreateRack(10, Bottom);
             var assetClass = CreateRackAssetClass(1);
@@ -706,17 +708,20 @@ namespace SDM.AssetManagement.Tests.Assets
                 asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
                 asset.DestinationLocation.RackPosition = position;
                 asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+                Func<Asset> enter = () => updateFirst
+                    ? Helper.AssetManagement.Assets.UpdateAndTransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
+                    : Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
 
                 if (position == 11)
                 {
-                    Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                    Action act = () => enter();
                     act.Should().Throw<AssetTransitionValidationException>().WithMessage("*beyond rack boundaries*");
                     Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
                         .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
                 }
                 else
                 {
-                    var result = Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                    var result = enter();
                     result.DestinationLocation.RackPosition.Should().Be(position);
                 }
             }
@@ -854,9 +859,11 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [DataTestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void TransitionToInTransit_UnchangedInvalidDestination_FailsBeforeTransition(bool missingPosition)
+        [DataRow(false, false)]
+        [DataRow(true, false)]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        public void Entry_UnchangedInvalidDestination_FailsBeforeTransition(bool missingPosition, bool updateFirst)
         {
             var rack = CreateRack(10, Bottom);
             var assetClass = CreateRackAssetClass(1);
@@ -878,7 +885,17 @@ namespace SDM.AssetManagement.Tests.Assets
             asset = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
             asset.DestinationLocation.Changed.Should().BeFalse();
 
-            Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            Action act = () =>
+            {
+                if (updateFirst)
+                {
+                    Helper.AssetManagement.Assets.UpdateAndTransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                }
+                else
+                {
+                    Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                }
+            };
 
             act.Should().Throw<AssetTransitionValidationException>()
                 .WithMessage(missingPosition ? "*Rack Position must be set*" : "*beyond rack boundaries*");
