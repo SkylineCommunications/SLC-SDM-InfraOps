@@ -527,7 +527,7 @@ namespace SDM.AssetManagement.Tests.Assets
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair, true, DisplayName = "In Repair")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InPlanning, true, DisplayName = "In Planning")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.BuildPlanReady, true, DisplayName = "Build Plan Ready")]
-        [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed, true, DisplayName = "Disposed")]
+        [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed, false, DisplayName = "Disposed")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable, false, DisplayName = "Not Available")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Installed, false, DisplayName = "Installed")]
         public void CanEditLocation_ForExistingAssetInState_ShouldReturnExpected(
@@ -555,7 +555,7 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
-        public void RackAssignableStates_ShouldBeLocationEditableStatesWithoutDisposed()
+        public void RackAssignableStates_ShouldMatchLocationEditableStates()
         {
             AssetValidationHandler.RackAssignableStates.Should().BeEquivalentTo(new[]
             {

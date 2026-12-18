@@ -775,17 +775,35 @@
         }
 
         [TestMethod]
-        public void TransitionAndUpdate_LeavingInTransitAndClearingPersistedDestination_ShouldSucceed()
+        public void TransitionAndUpdate_LeavingInTransitWithoutPendingEdits_ShouldMoveDestinationIntoLocation()
         {
             var asset = CreatePersistedInTransitAssetWithDestination();
-            asset.DestinationLocation.RoomId = null;
+            var destinationRoomId = asset.DestinationLocation.RoomId.Identifier;
 
             var updated = Helper.AssetManagement.Assets.TransitionAndUpdate(
                 asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
 
             var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(updated.Identifier)).Single();
             reloaded.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            reloaded.Location.RoomId.Identifier.Should().Be(destinationRoomId);
             reloaded.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [TestMethod]
+        public void TransitionAndUpdate_LeavingInTransitAfterClearingPersistedDestination_ShouldFailAndKeepPersistedState()
+        {
+            var asset = CreatePersistedInTransitAssetWithDestination();
+            var destinationRoomId = asset.DestinationLocation.RoomId.Identifier;
+            asset.DestinationLocation.RoomId = null;
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionAndUpdate(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*Destination Location is required to leave*");
+            var reloaded = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            reloaded.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            reloaded.Location.IsEmpty.Should().BeTrue();
+            reloaded.DestinationLocation.RoomId.Identifier.Should().Be(destinationRoomId);
         }
 
         private Asset ExistingInTransitAssetWithDestination()
@@ -2377,6 +2395,108 @@
                 .WithMessage("*Device Type must have a Hierarchy Role*");
         }
 
+        [TestMethod]
+        public void TransitionToInTransit_ChecksHolderCompatibilityButNotOccupancy()
+        {
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("ENTRY-OCCUPANT", cardClass, parent, 1));
+            var asset = Helper.AssetManagement.Assets.Create(new Asset
+            {
+                AssetID = "ENTRY-HOLDER",
+                Name = "Entry holder",
+                AssetClassId = new SdmObjectReference<AssetClass>(cardClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available,
+            });
+            asset.DestinationLocation.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            asset.DestinationLocation.HolderNumber = 2;
+
+            Action invalid = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            invalid.Should().Throw<Exception>().WithMessage("*does not have a holder*");
+            Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            asset.DestinationLocation.HolderNumber = 1;
+            var result = Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            result.DestinationLocation.HolderNumber.Should().Be(1);
+        }
+
+        [TestMethod]
+        public void TransitionToInTransit_UnchangedDestination_RechecksHolderCompatibility()
+        {
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var asset = new AssetDomRepository(Helper.Connection).Create(NewInTransitAsset("UNCHANGED-INVALID-HOLDER", cardClass, parent, 2));
+            Helper.AssetManagement.Assets.TransitionToInternal(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*does not have a holder*");
+            Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
+        [TestMethod]
+        public void ExitInTransit_PendingDestination_RejectsOccupiedHolder()
+        {
+            var parent = CreateParentWithHolders(
+                (1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card),
+                (2, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("EXIT-OCCUPANT", cardClass, parent, 1));
+            var asset = Helper.AssetManagement.Assets.Create(NewInTransitAsset("EXIT-HOLDER", cardClass, parent, 2));
+            asset.DestinationLocation.HolderNumber = 1;
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(
+                asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*Holder*already occupied*");
+            asset.DestinationLocation.HolderNumber.Should().Be(1);
+            asset.DestinationLocation.Changed.Should().BeTrue();
+            var persisted = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            persisted.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            persisted.DestinationLocation.HolderNumber.Should().Be(2);
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ExitInTransit_UnchangedHolder_RechecksOccupancyWithoutConflictingWithItself(bool occupied)
+        {
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var asset = NewInTransitAsset("UNCHANGED-HOLDER", cardClass, parent, 1);
+            asset.Location.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            asset.Location.HolderNumber = 1;
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+
+            if (occupied)
+            {
+                new AssetDomRepository(Helper.Connection).Create(NewChildAsset("UNCHANGED-OCCUPANT", cardClass, parent, 1));
+            }
+
+            if (occupied)
+            {
+                Action act = () => Helper.AssetManagement.Assets.TransitionTo(
+                    asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+                act.Should().Throw<AssetTransitionValidationException>().WithMessage("*Holder*already occupied*");
+                var persisted = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+                persisted.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                persisted.DestinationLocation.HolderNumber.Should().Be(1);
+            }
+            else
+            {
+                var result = Helper.AssetManagement.Assets.TransitionTo(
+                    asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+                result.Location.HolderNumber.Should().Be(1);
+                result.DestinationLocation.IsEmpty.Should().BeTrue();
+            }
+        }
+
         private Asset CreateParentWithHolders(params (long Slot, SlcAsset_Management.Enums.HierarchyRoleEnum Role)[] holders)
         {
             return Helper.AssetManagement.Assets.Create(new Asset
@@ -2442,6 +2562,12 @@
         #endregion
 
         #region Placement Validator Direct Tests
+
+        [TestMethod]
+        public void PlacementValidator_IsNotPartOfThePublicApi()
+        {
+            typeof(AssetValidator).Assembly.GetExportedTypes().Should().NotContain(typeof(PlacementValidator));
+        }
 
         [TestMethod]
         public void PlacementValidator_WithRackButNoPosition_ShouldNotFailTheBatch()

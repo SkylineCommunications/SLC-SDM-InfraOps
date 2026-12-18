@@ -4,6 +4,8 @@ namespace SDM.AssetManagement.Tests.Assets
     using System.Collections.Generic;
     using System.Linq;
 
+    using Castle.DynamicProxy;
+
     using FluentAssertions;
     using FluentAssertions.Execution;
 
@@ -16,6 +18,7 @@ namespace SDM.AssetManagement.Tests.Assets
 
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
+    using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation.Reservations;
     using Skyline.DataMiner.SDM.AssetManagement.Helpers;
@@ -683,6 +686,291 @@ namespace SDM.AssetManagement.Tests.Assets
             results.Should().OnlyContain(result => result.IsValid);
         }
 
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Entry_ChecksDestinationBoundsButNotOccupancyOrReservations(bool updateFirst)
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            Helper.AssetManagement.Assets.Create(NewRackAsset("ENTRY-OCCUPANT", assetClass, rack, 3));
+            Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 6));
+
+            foreach (var position in new[] { 3, 6, 11 })
+            {
+                var asset = Helper.AssetManagement.Assets.Create(new Asset
+                {
+                    Name = $"Entry destination {position}",
+                    AssetID = $"ENTRY-{position}",
+                    AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                    State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available,
+                });
+                asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+                asset.DestinationLocation.RackPosition = position;
+                asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+                Func<Asset> enter = () => updateFirst
+                    ? Helper.AssetManagement.Assets.UpdateAndTransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit)
+                    : Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+
+                if (position == 11)
+                {
+                    Action act = () => enter();
+                    act.Should().Throw<AssetTransitionValidationException>().WithMessage("*beyond rack boundaries*");
+                    Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                        .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+                }
+                else
+                {
+                    var result = enter();
+                    result.DestinationLocation.RackPosition.Should().Be(position);
+                }
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ExitInTransit_PendingDestination_ValidatesActualRackPlacement(bool reserved)
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            if (reserved)
+            {
+                Helper.AssetManagement.Reservations.Create(NewRackReservation(rack, 3));
+            }
+            else
+            {
+                Helper.AssetManagement.Assets.Create(NewRackAsset("EXIT-OCCUPANT", assetClass, rack, 3));
+            }
+
+            var asset = Helper.AssetManagement.Assets.Create(new Asset
+            {
+                Name = "Exit destination",
+                AssetID = "EXIT-DESTINATION",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = 1,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            });
+            asset.DestinationLocation.RackPosition = 3;
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>();
+            asset.DestinationLocation.RackPosition.Should().Be(3);
+            asset.DestinationLocation.Changed.Should().BeTrue();
+            var persisted = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            persisted.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            persisted.DestinationLocation.RackPosition.Should().Be(1);
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ExitInTransit_UnchangedLocationAndDestination_RechecksRackOccupancy(bool reserved)
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = NewRackAsset("UNCHANGED-EXIT", assetClass, rack, 3);
+            asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+            asset.DestinationLocation.RackPosition = 3;
+            asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+
+            if (reserved)
+            {
+                new InfraopsReservationDomRepository(Helper.Connection).Create(NewRackReservation(rack, 3));
+            }
+            else
+            {
+                new AssetDomRepository(Helper.Connection).Create(NewRackAsset("UNCHANGED-OCCUPANT", assetClass, rack, 3));
+            }
+
+            asset.Location.Changed.Should().BeFalse();
+            asset.DestinationLocation.Changed.Should().BeFalse();
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            act.Should().Throw<AssetTransitionValidationException>();
+            asset.Location.Changed.Should().BeFalse();
+            asset.DestinationLocation.Changed.Should().BeFalse();
+            var persisted = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            persisted.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+            persisted.Location.RackPosition.Should().Be(3);
+            persisted.DestinationLocation.RackPosition.Should().Be(3);
+        }
+
+        [TestMethod]
+        public void ExitInTransit_UnchangedRackLocation_DoesNotConflictWithItself()
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = NewRackAsset("UNCHANGED-SELF", assetClass, rack, 3);
+            asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+            asset.DestinationLocation.RackPosition = 3;
+            asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+
+            var result = Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            result.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            result.Location.RackPosition.Should().Be(3);
+            result.DestinationLocation.IsEmpty.Should().BeTrue();
+        }
+
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ExitInTransit_UnchangedRackLocation_RechecksConflictsDuringSave(bool reserved)
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = NewRackAsset("SAVE-TARGET", assetClass, rack, 3);
+            asset.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit;
+            asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+            asset.DestinationLocation.RackPosition = 3;
+            asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+
+            var repo = new ProxyGenerator().CreateInterfaceProxyWithTarget<IAssetRepository>(
+                Helper.AssetManagement.Assets,
+                new BeforeFirstUpdate(() =>
+                {
+                    if (reserved)
+                    {
+                        new InfraopsReservationDomRepository(Helper.Connection).Create(NewRackReservation(rack, 3));
+                    }
+                    else
+                    {
+                        new AssetDomRepository(Helper.Connection).Create(NewRackAsset("SAVE-OCCUPANT", assetClass, rack, 3));
+                    }
+                }));
+
+            Action act = () => repo.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+
+            var error = act.Should().Throw<Exception>().Which;
+            error.ToString().Should().Contain(reserved ? "reserved" : "occupied");
+        }
+
+        [DataTestMethod]
+        [DataRow(false, false)]
+        [DataRow(true, false)]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        public void Entry_UnchangedInvalidDestination_FailsBeforeTransition(bool missingPosition, bool updateFirst)
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = new Asset
+            {
+                Name = "Entry with unchanged invalid destination",
+                AssetID = "ENTRY-UNCHANGED-INVALID",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = missingPosition ? (long?)null : 11,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+            Helper.AssetManagement.Assets.TransitionToInternal(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            asset.DestinationLocation.Changed.Should().BeFalse();
+
+            Action act = () =>
+            {
+                if (updateFirst)
+                {
+                    Helper.AssetManagement.Assets.UpdateAndTransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                }
+                else
+                {
+                    Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+                }
+            };
+
+            act.Should().Throw<AssetTransitionValidationException>()
+                .WithMessage(missingPosition ? "*Rack Position must be set*" : "*beyond rack boundaries*");
+            Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
+        [TestMethod]
+        public void TransitionToInTransit_UnchangedDestination_RechecksBoundsDuringSave()
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = new Asset
+            {
+                Name = "Entry with saved destination",
+                AssetID = "ENTRY-SAVED-BOUNDS",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+                DestinationLocation =
+                {
+                    RackId = new SdmObjectReference<Rack>(rack.Identifier),
+                    RackPosition = 3,
+                    Side = SlcAsset_Management.Enums.SideEnum.Front,
+                },
+            };
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+            Helper.AssetManagement.Assets.TransitionToInternal(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            var repo = new ProxyGenerator().CreateInterfaceProxyWithTarget<IAssetRepository>(
+                Helper.AssetManagement.Assets,
+                new BeforeFirstUpdate(() =>
+                {
+                    rack.Capacity.MaximumRackCapacity = 2;
+                    Helper.FacilityManagement.Racks.Update(rack);
+                }));
+
+            Action act = () => repo.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+
+            var error = act.Should().Throw<InvalidOperationException>().Which;
+            error.ToString().Should().Contain("beyond rack boundaries");
+        }
+
+        [TestMethod]
+        public void TransitionToInTransit_ChangedSavedDestination_RestoresTrackingOnValidationFailure()
+        {
+            var rack = CreateRack(10, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var asset = new Asset
+            {
+                Name = "Entry with saved destination",
+                AssetID = "ENTRY-SAVED-DESTINATION",
+                AssetClassId = new SdmObjectReference<AssetClass>(assetClass.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit,
+            };
+            asset.DestinationLocation.RackId = new SdmObjectReference<Rack>(rack.Identifier);
+            asset.DestinationLocation.RackPosition = 11;
+            asset.DestinationLocation.Side = SlcAsset_Management.Enums.SideEnum.Front;
+            asset = new AssetDomRepository(Helper.Connection).Create(asset);
+            Helper.AssetManagement.Assets.TransitionToInternal(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset = Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single();
+            var destination = asset.DestinationLocation;
+            destination.Changed.Should().BeFalse();
+            destination.RackPosition = 12;
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(asset, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit);
+
+            act.Should().Throw<AssetTransitionValidationException>().WithMessage("*beyond rack boundaries*");
+            asset.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+            asset.DestinationLocation.Should().BeSameAs(destination);
+            destination.RackPosition.Should().Be(12);
+            destination.RackPositionField.GetChanges().Should().Be((11L, 12L));
+            Helper.AssetManagement.Assets.Read(AssetExposers.Identifier.Equal(asset.Identifier)).Single()
+                .State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
+        }
+
         [TestMethod]
         public void ValidateBulkPlacements_CurrentAndDestinationRack_ShouldBothCheckBounds()
         {
@@ -841,6 +1129,28 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         #region Helpers
+
+        private sealed class BeforeFirstUpdate : IInterceptor
+        {
+            private readonly Action _beforeUpdate;
+            private bool _executed;
+
+            public BeforeFirstUpdate(Action beforeUpdate)
+            {
+                _beforeUpdate = beforeUpdate;
+            }
+
+            public void Intercept(Castle.DynamicProxy.IInvocation invocation)
+            {
+                if (!_executed && invocation.Method.Name == "Update")
+                {
+                    _executed = true;
+                    _beforeUpdate();
+                }
+
+                invocation.Proceed();
+            }
+        }
 
         private Rack CreateRack(int capacity, bool topNumbering)
         {
