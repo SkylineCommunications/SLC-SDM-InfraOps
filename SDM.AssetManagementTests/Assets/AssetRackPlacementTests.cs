@@ -143,6 +143,20 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
+        public void Create_AtPositionHeldByDisposedAsset_ShouldSucceed()
+        {
+            var rack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(2);
+            var disposed = NewRackAsset("DISPOSED", assetClass, rack, 1);
+            disposed.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed;
+            new AssetDomRepository(Helper.Connection).Create(disposed);
+
+            var created = Helper.AssetManagement.Assets.Create(NewRackAsset("OVER-DISPOSED", assetClass, rack, 1));
+
+            created.Location.RackPosition.Should().Be(1);
+        }
+
+        [TestMethod]
         public void Create_5UAssetAtPosition8In10URack_ShouldFail()
         {
             var rack = CreateRack(10, Bottom);
@@ -1046,6 +1060,22 @@ namespace SDM.AssetManagement.Tests.Assets
             withoutFirst.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
             withoutFirstUppercase.Select(asset => asset.Identifier).Should().Equal(second.Identifier);
             missingRack.Should().BeEmpty();
+        }
+
+        [TestMethod]
+        public void ReadByRackIdentifier_ExcludesDisposedAssets()
+        {
+            var rack = CreateRack(42, Bottom);
+            var assetClass = CreateRackAssetClass(1);
+            var active = Helper.AssetManagement.Assets.Create(NewRackAsset("READ-ACTIVE", assetClass, rack, 1));
+            var disposed = NewRackAsset("READ-DISPOSED", assetClass, rack, 2);
+            disposed.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed;
+            new AssetDomRepository(Helper.Connection).Create(disposed);
+
+            Helper.AssetManagement.Assets.ReadByRackIdentifier(rack.Identifier)
+                .Select(asset => asset.Identifier).Should().Equal(active.Identifier);
+            Helper.CreateEntityLoader().GetAssetsByRackIds(new List<string> { rack.Identifier })
+                .Select(asset => asset.Identifier).Should().Equal(active.Identifier);
         }
 
         [DataTestMethod]

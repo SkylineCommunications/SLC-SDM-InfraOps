@@ -11,7 +11,15 @@
     public static partial class AssetDomRepositoryExtensions
     {
         /// <summary>
-        /// Reads assets currently located in the specified rack.
+        /// Filter that excludes Disposed assets. Disposed assets keep their Location but never occupy it.
+        /// </summary>
+        internal static FilterElement<Asset> NotDisposed()
+        {
+            return AssetExposers.State.NotEqual(SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+        }
+
+        /// <summary>
+        /// Reads assets currently located in the specified rack. Disposed assets are excluded.
         /// </summary>
         /// <param name="repository">The repository to read from.</param>
         /// <param name="rackIdentifier">The rack's DOM identifier.</param>
@@ -35,12 +43,12 @@
             }
 
             var excludedIds = new HashSet<string>(excludeAssetIds ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-            var filter = AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(rackIdentifier));
+            var filter = AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(rackIdentifier)).AND(NotDisposed());
             return repository.Read(filter).Where(asset => !excludedIds.Contains(asset.Identifier));
         }
 
         /// <summary>
-        /// Reads assets currently located in the specified rack.
+        /// Reads assets currently located in the specified rack. Disposed assets are excluded.
         /// </summary>
         /// <param name="repository">The repository to read from.</param>
         /// <param name="rackReference">The rack reference.</param>

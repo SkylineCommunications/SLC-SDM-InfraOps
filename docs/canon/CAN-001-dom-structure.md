@@ -258,6 +258,7 @@ Shared sections inside this module: `Holders` and `Attachment` are linked by bot
 
 - `no-db` At most one of ParentAsset, Rack, Desk, Container, Room may be set in `Location`, and likewise in `DestinationLocation`.
 - `no-db` `Location` is editable only when the asset is new or State ∈ {Available, InPlanning, BuildPlanReady, InRepair}. `Installed`, `InService` and `Disposed` are excluded because the DOM makes the Location fields read-only there. Leaving `InTransit` therefore saves the new Location (the former Destination) **before** transitioning into one of these states, and **after** transitioning into any other state.
+- `db` A `Disposed` asset keeps its `Location` but never occupies it: every occupancy and location query (rack position, holder slot, rack contents, child assets, the dispose-holder check) excludes `State == Disposed`. Cascade delete of a parent still processes its Disposed children.
 - `no-db` `DestinationLocation` is editable only when State = InTransit, and is mandatory when State = InTransit.
 - `no-db` Installation info (InstallationDate + InstallationUserId) is editable only when the asset is new or its original State ∉ {Installed, InService, Disposed}; both must be set before the transition to Installed.
 - `db` Linked Data Ports and Power Ports are validated with the Data Port / Power Port rules (§3.6, §3.10).

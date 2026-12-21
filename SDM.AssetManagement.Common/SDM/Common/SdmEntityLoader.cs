@@ -434,6 +434,9 @@ namespace Skyline.DataMiner.SDM.Common.Services
                 filter => assetManagerApiHelper.Assets.Read(filter).ToList());
         }
 
+        /// <summary>
+        /// Reads the assets located in the given racks. Disposed assets are excluded.
+        /// </summary>
         public List<Asset> GetAssetsByRackIds(List<string> rackIds)
         {
             if (assetManagerApiHelper?.Assets == null || rackIds == null || !rackIds.Any())
@@ -444,9 +447,12 @@ namespace Skyline.DataMiner.SDM.Common.Services
             return Tools.RetrieveBigOrFilter(
                 rackIds,
                 id => AssetExposers.Location.RackId.Equal(new SdmObjectReference<Rack>(id)),
-                filter => assetManagerApiHelper.Assets.Read(filter).ToList());
+                filter => assetManagerApiHelper.Assets.Read(filter.AND(AssetDomRepositoryExtensions.NotDisposed())).ToList());
         }
 
+        /// <summary>
+        /// Reads the assets located in a holder of the given parent assets. Disposed assets are excluded.
+        /// </summary>
         public List<Asset> GetChildAssetsByParentIds(List<string> parentIds)
         {
             if (assetManagerApiHelper?.Assets == null || parentIds == null || !parentIds.Any())
@@ -457,7 +463,7 @@ namespace Skyline.DataMiner.SDM.Common.Services
             return Tools.RetrieveBigOrFilter(
                 parentIds,
                 id => AssetExposers.Location.ParentAsset.Equal(new SdmObjectReference<Asset>(id)),
-                filter => assetManagerApiHelper.Assets.Read(filter).ToList());
+                filter => assetManagerApiHelper.Assets.Read(filter.AND(AssetDomRepositoryExtensions.NotDisposed())).ToList());
         }
 
         public List<InfraopsReservation> GetReservationsByRackIds(List<string> rackIds)
@@ -944,7 +950,7 @@ namespace Skyline.DataMiner.SDM.Common.Services
         }
 
         /// <summary>
-        /// Determines whether any asset is currently placed in, or moving into, a holder of the given parent asset.
+        /// Determines whether any non-Disposed asset is currently placed in, or moving into, a holder of the given parent asset.
         /// Counts without loading entities.
         /// </summary>
         /// <exception cref="ArgumentException">A parent Asset identifier was not provided.</exception>
@@ -960,11 +966,12 @@ namespace Skyline.DataMiner.SDM.Common.Services
             var parentReference = new SdmObjectReference<Asset>(parentAssetIdentifier);
             return assets.Count(
                 AssetExposers.Location.ParentAsset.Equal(parentReference)
-                    .OR(AssetExposers.DestinationLocation.ParentAsset.Equal(parentReference))) > 0;
+                    .OR(AssetExposers.DestinationLocation.ParentAsset.Equal(parentReference))
+                    .AND(AssetDomRepositoryExtensions.NotDisposed())) > 0;
         }
 
         /// <summary>
-        /// Finds child assets of a specific parent asset, excluding specified asset identifiers.
+        /// Finds non-Disposed child assets of a specific parent asset, excluding specified asset identifiers.
         /// <para><b>Not suitable for bulk scenarios</b>: builds an AND clause per excluded identifier.</para>
         /// </summary>
         public List<Asset> FindChildAssets(string parentAssetIdentifier, List<string> excludeAssetIds = null)
@@ -978,7 +985,9 @@ namespace Skyline.DataMiner.SDM.Common.Services
             {
                 var filter = BuildExcludeAssetIdsFilter(excludeAssetIds);
 
-                var allAssets = assetManagerApiHelper.Assets.Read(filter.AND(AssetExposers.Location.ParentAsset.Equal(new SdmObjectReference<Asset>(parentAssetIdentifier))));
+                var allAssets = assetManagerApiHelper.Assets.Read(filter
+                    .AND(AssetExposers.Location.ParentAsset.Equal(new SdmObjectReference<Asset>(parentAssetIdentifier)))
+                    .AND(AssetDomRepositoryExtensions.NotDisposed()));
 
                 return allAssets.ToList();
             }

@@ -2760,6 +2760,24 @@
         }
 
         [TestMethod]
+        public void PlacementValidator_WithHolderOccupiedByDisposedAsset_ShouldPass()
+        {
+            // Arrange
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var disposed = NewChildAsset("PLC-DISPOSED-OCCUPANT", cardClass, parent, 1);
+            disposed.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed;
+            new AssetDomRepository(Helper.Connection).Create(disposed);
+            var incoming = NewChildAsset("PLC-INCOMING-OVER-DISPOSED", cardClass, parent, 1);
+
+            // Act
+            var results = new PlacementValidator(Helper.CreateEntityLoader()).ValidateBulkPlacements(new List<Asset> { incoming });
+
+            // Assert
+            results.Single().IsValid.Should().BeTrue();
+        }
+
+        [TestMethod]
         public void PlacementValidator_WithHolderOccupiedByExistingAssetOnOtherSlot_ShouldPass()
         {
             // Arrange

@@ -432,6 +432,22 @@
             result.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
         }
 
+        [TestMethod]
+        public void TransitionTo_Disposed_WhenOnlyChildIsDisposed_ShouldPersist()
+        {
+            var parent = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+            var child = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+            child.Location.ParentAsset = new SdmObjectReference<Asset>(parent.Identifier);
+            child.Location.HolderNumber = 1;
+            new AssetDomRepository(_helper.Connection).Update(new[] { child });
+
+            var result = _helper.AssetManagement.Assets.TransitionTo(
+                parent, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            result.State.Should().Be(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+            _helper.CreateEntityLoader().FindChildAssets(parent.Identifier).Should().BeEmpty();
+        }
+
         private void AttachChild(Asset parent)
         {
             var child = CreateAsset(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available);
