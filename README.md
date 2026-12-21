@@ -51,6 +51,10 @@ It is delivered as a consumer-facing composition package and separate domain pac
 - Skyline.DataMiner.SDM.FacilityManagement.Protocol  
 - Skyline.DataMiner.SDM.FacilityManagement.GQI  
 
+### Network Discovery
+- Skyline.DataMiner.SDM.NetworkDiscovery.Common  
+- Skyline.DataMiner.SDM.NetworkDiscovery.GQI  
+
 The repository also contains Plan & Build, InfraOps Properties, and lower-level Core packages. Install `Skyline.DataMiner.SDM.InfraOps.Common` when a consumer needs a single composition containing all domain helpers or cross-domain workflows such as complete Asset deletion.
 
 See [ADR 0001: InfraOps package boundaries and composition](docs/adr/0001-infraops-package-boundaries-and-composition.md) for package ownership, dependency direction, cross-domain seams, and deletion recovery decisions.
