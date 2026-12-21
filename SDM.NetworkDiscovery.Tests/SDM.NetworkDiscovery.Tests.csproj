@@ -1,0 +1,29 @@
+﻿<Project Sdk="MSTest.Sdk/4.0.1">
+  <Import Project="../Directory.Build.props.user" Condition="Exists('../Directory.Build.props.user')" />
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseVSTest>true</UseVSTest>
+    
+  </PropertyGroup>
+
+
+  <ItemGroup>
+		<PackageReference Include="FluentAssertions" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" />
+		<PackageReference Include="Moq" />
+		<PackageReference Include="MSTest.TestAdapter" />
+		<PackageReference Include="MSTest.TestFramework" />
+		<PackageReference Include="Newtonsoft.Json" />
+		<PackageReference Include="Skyline.DataMiner.SDM" />
+		<PackageReference Include="Skyline.DataMiner.Utils.DOM" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <ProjectReference Include="..\SDM.NetworkDiscovery.Common\SDM.NetworkDiscovery.Common.csproj" />
+	  <ProjectReference Include="..\SDM.NetworkDiscovery.GQI\SDM.NetworkDiscovery.GQI.csproj" />
+	</ItemGroup>
+</Project>

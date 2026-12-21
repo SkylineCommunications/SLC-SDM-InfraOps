@@ -16,6 +16,7 @@
     <File Path="docs/items/ITM-001-dom-mock-field-value-type-validation.md" />
     <File Path="docs/items/ITM-002-sdm-json-serialization-contract.md" />
     <File Path="docs/items/ITM-003-property-scope-convention.md" />
+    <File Path="docs/items/ITM-009-network-discovery-sdm-domain.md" />
   </Folder>
   <Folder Name="/Documentation/4. Work Specs/">
     <File Path="docs/specs/SPC-001-dom-mock-field-value-type-validation.md" />
@@ -30,6 +31,7 @@
     <Project Path="SDM.FacilityManagement.Tests/SDM.FacilityManagement.Tests.csproj" />
     <Project Path="SDM.InfraOps.PackagingTests/SDM.InfraOps.PackagingTests.csproj" />
     <Project Path="SDM.InfraOpsProperties.Tests/SDM.InfraOpsProperties.Tests.csproj" />
+    <Project Path="SDM.NetworkDiscovery.Tests/SDM.NetworkDiscovery.Tests.csproj" />
     <Project Path="SDM.PlanAndBuild.Tests/SDM.PlanAndBuild.Tests.csproj" />
   </Folder>
   <Project Path="SDM.AssetManagement.Automation/SDM.AssetManagement.Automation.csproj" Id="51016b20-9524-44df-b4b1-a2e16ae70603" />
@@ -46,6 +48,8 @@
   <Project Path="SDM.InfraOpsProperties.Common/SDM.InfraOpsProperties.Common.csproj" />
   <Project Path="SDM.InfraOpsProperties.GQI/SDM.InfraOpsProperties.GQI.csproj" Id="88f4266b-f728-4fda-b027-b7d45ff08b4e" />
   <Project Path="SDM.InfraOpsProperties.Protocol/SDM.InfraOpsProperties.Protocol.csproj" Id="8badf481-b9e8-4a5c-b326-7e58f1536966" />
+  <Project Path="SDM.NetworkDiscovery.Common/SDM.NetworkDiscovery.Common.csproj" />
+  <Project Path="SDM.NetworkDiscovery.GQI/SDM.NetworkDiscovery.GQI.csproj" />
   <Project Path="SDM.PlanAndBuild.Automation/SDM.PlanAndBuild.Automation.csproj" Id="b982fbc0-9ab4-42d3-9d73-fdf072e4d097" />
   <Project Path="SDM.PlanAndBuild.Common/SDM.PlanAndBuild.Common.csproj" />
   <Project Path="SDM.PlanAndBuild.GQI/SDM.PlanAndBuild.GQI.csproj" Id="35a5ae8f-fe4d-4153-8086-f6652b4057ae" />

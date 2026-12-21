@@ -17,6 +17,7 @@
     <ProjectReference Include="..\SDM.AssetManagement.Common\SDM.AssetManagement.Common.csproj" />
     <ProjectReference Include="..\SDM.PlanAndBuild.Common\SDM.PlanAndBuild.Common.csproj" />
     <ProjectReference Include="..\SDM.InfraOps.Common\SDM.InfraOps.Common.csproj" />
+    <ProjectReference Include="..\SDM.NetworkDiscovery.Common\SDM.NetworkDiscovery.Common.csproj" />
   </ItemGroup>
 
 </Project>

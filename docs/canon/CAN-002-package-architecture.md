@@ -31,7 +31,7 @@ title: Package architecture and composition
 
 | Term | Meaning here |
 |---|---|
-| Domain | One business area with its own DOM module: Asset Management, Facility Management, Plan & Build, InfraOps Properties. |
+| Domain | One business area with its own DOM module: Asset Management, Facility Management, Plan & Build, InfraOps Properties, Network Discovery. |
 | Common project | The domain's package: models, DOM repositories, validators, middleware, `*ApiHelper`. Contains no DataMiner-runtime surface. |
 | Surface project | A thin project per runtime (Automation, GQI, Protocol) that turns a runtime object into an API helper. |
 | Core | The shared library every domain references. Holds the change-tracking, validation, identifier and reference building blocks. |
@@ -61,6 +61,8 @@ Projects that sit outside the domains:
 | **Asset Management internal services** | Entity loading (`SdmEntityLoader`) and placement validation (`PlacementValidator`) used by validators; not part of the public package interface. |
 | **Packaging tests** | Verifies NuGet packaging and the property-scope convention. |
 
+[Certain] Network Discovery ships only Common, GQI and Tests. Its only consumer is the discovery Automation script, which builds the helper directly from its connection.
+
 All projects target the .NET Framework, because DataMiner runs on it.
 
 ## 2. Dependency direction
@@ -74,10 +76,12 @@ flowchart TB
     PROP["<b>InfraOps Properties</b><br/>Common"]
     AM["<b>Asset Management</b><br/>Common"]
     PB["<b>Plan & Build</b><br/>Common"]
+    ND["<b>Network Discovery</b><br/>Common"]
     COMP["<b>InfraOps.Common</b><br/>composition"]
 
     FM --> CORE
     PROP --> CORE
+    ND --> CORE
     AM --> CORE
     AM --> FM
     PB --> CORE
@@ -98,11 +102,12 @@ flowchart TB
 |---|---|---|
 | Facility Management | — | Owns sites, rooms, racks. Nothing else is needed to describe a place. |
 | InfraOps Properties | — | Generic property definitions and values; refer to other domains' objects only by identifier. |
+| Network Discovery | — | Discovery scans and discovered devices. Matched and imported elements and assets are stored as identifier strings only. Not part of the composition. |
 | Asset Management | Facility Management | An Asset sits in a rack, room or desk. |
 | Plan & Build | Asset Management (and transitively Facility Management) | A Job lists Assets and Connections. |
 | Composition | all of the above | Wires what no single domain may know. |
 
-[Certain] Facility Management and InfraOps Properties never reference Asset Management or Plan & Build. When one of them needs to react to an Asset event, the composition passes the participant in (§3).
+[Certain] Facility Management, InfraOps Properties and Network Discovery never reference Asset Management or Plan & Build. When one of them needs to react to an Asset event, the composition passes the participant in (§3).
 
 ## 3. Composition root
 
@@ -156,6 +161,7 @@ How each surface builds its helper:
 | Plan & Build | the factory, same way |
 | Facility Management | constructing `FacilityManagementApiHelper` directly |
 | InfraOps Properties | constructing `InfraOpsPropertiesApiHelper` directly |
+| Network Discovery | constructing `NetworkDiscoveryApiHelper` directly (GQI surface only) |
 
 The connection comes from the runtime: the user connection for Automation, the DMS connection for GQI, the raw connection for Protocol.
 
