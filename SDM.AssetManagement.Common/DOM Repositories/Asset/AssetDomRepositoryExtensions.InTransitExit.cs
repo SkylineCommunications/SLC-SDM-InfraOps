@@ -3,6 +3,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
     using System;
 
     using SharedCommonLibrary.AssetManagement.State_Management;
+
     using SharedMappers.DomIds;
 
     using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
@@ -37,7 +38,6 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             repository.EnsureTransitionAllowedInternal(asset, newState);
 
             var wipe = newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable;
-            var locksLocation = LocationLockedStates.Contains(newState);
 
             var locationSnapshot = CopyLocation(asset.Location, new AssetLocation());
             var destinationSnapshot = CopyLocation(asset.DestinationLocation, new AssetLocation());
@@ -57,21 +57,14 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             var identifier = asset.Identifier;
             var locationTracking = asset.Location.Clone();
             var destinationTracking = asset.DestinationLocation.Clone();
-            Asset current = asset;
 
             try
             {
-                if (locksLocation)
-                {
-                    // Location is read-only in the target state (including the Installed hop towards In Service), so it has to be saved first.
-                    current = SaveLocations(repository, asset, destination, InTransitExitFlags);
-                }
 
-                current = repository.TransitionToInternal(current, newState);
+                // Location is read-only in the target state (including the Installed hop towards In Service), so it has to be saved first.
+               var current = SaveLocations(repository, asset, wipe ? null : destination, InTransitExitFlags);
+                return repository.TransitionToInternal(current, newState);
 
-                return locksLocation
-                    ? current
-                    : SaveLocations(repository, current, wipe ? null : destination, AssetSaveFlags.SkipLocationEditGuard);
             }
             catch (Exception ex)
             {

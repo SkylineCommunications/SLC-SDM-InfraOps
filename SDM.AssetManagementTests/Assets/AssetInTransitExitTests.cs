@@ -916,17 +916,34 @@ namespace SDM.AssetManagement.Tests.Assets
             return false;
         }
 
-        [TestMethod]
-        public void Exit_WhenLocationSaveFails_CompensatesBackToInTransit()
+        [DataTestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Exit_WhenLocationSaveFails_RestoresOriginalLocations(bool afterCommit)
         {
             var origin = NewRoom();
             var destination = NewRoom();
             var asset = CreateInTransit(destination, origin);
-            var repo = Intercept(new Fault("Update", a => a.State == State.Available && a.SaveFlags.HasFlag(AssetSaveFlags.SkipLocationEditGuard)));
+            var transitionAttempts = 0;
+            var repo = Intercept(
+                new Fault("Update", a => a.State == State.InTransit
+                    && a.DestinationLocation.IsEmpty
+                    && a.SaveFlags.HasFlag(AssetSaveFlags.SkipDestinationRequired), afterProceeding: afterCommit),
+                new Fault("TransitionToInternal", _ =>
+                {
+                    transitionAttempts++;
+                    return false;
+                }));
 
             Action act = () => repo.TransitionTo(asset, State.Available);
 
-            act.Should().Throw<InvalidOperationException>().WithMessage("*restored to 'InTransit'*");
+            act.Should().Throw<InvalidOperationException>().WithMessage(afterCommit
+                ? "*restored to 'InTransit'*"
+                : "Injected failure in Update");
+            transitionAttempts.Should().Be(0);
+            asset.Location.RoomId.Identifier.Should().Be(origin);
+            asset.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+            asset.SaveFlags.Should().Be(AssetSaveFlags.None);
             var persisted = Read(asset.Identifier);
             persisted.State.Should().Be(State.InTransit);
             persisted.Location.RoomId.Identifier.Should().Be(origin);
@@ -953,9 +970,11 @@ namespace SDM.AssetManagement.Tests.Assets
         [TestMethod]
         public void Exit_WhenCompensationAlsoFails_ThrowsAggregateNamingReachedState()
         {
-            var asset = CreateInTransit(NewRoom());
+            var origin = NewRoom();
+            var destination = NewRoom();
+            var asset = CreateInTransit(destination, origin);
             var repo = Intercept(
-                new Fault("Update", a => a.State == State.Available && a.SaveFlags.HasFlag(AssetSaveFlags.SkipLocationEditGuard)),
+                new Fault("TransitionToInternal", a => a.State == State.InTransit, afterProceeding: true),
                 new Fault("TransitionToInternal", a => a.State == State.Available));
 
             Action act = () => repo.TransitionTo(asset, State.Available);
@@ -963,7 +982,13 @@ namespace SDM.AssetManagement.Tests.Assets
             var exception = act.Should().Throw<AggregateException>().Which;
             exception.Message.Should().Contain("'Available'");
             exception.InnerExceptions.Should().HaveCount(2);
-            Read(asset.Identifier).State.Should().Be(State.Available);
+            asset.Location.RoomId.Identifier.Should().Be(origin);
+            asset.DestinationLocation.RoomId.Identifier.Should().Be(destination);
+            asset.SaveFlags.Should().Be(AssetSaveFlags.None);
+            var persisted = Read(asset.Identifier);
+            persisted.State.Should().Be(State.Available);
+            persisted.Location.RoomId.Identifier.Should().Be(destination);
+            persisted.DestinationLocation.IsEmpty.Should().BeTrue();
         }
 
         private sealed class Fault
