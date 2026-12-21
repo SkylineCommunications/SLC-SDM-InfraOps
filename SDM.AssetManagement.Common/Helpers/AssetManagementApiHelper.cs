@@ -83,6 +83,7 @@ public class AssetManagementApiHelper : IAssetManagementApiHelper
         Assets = assetRepository
             .WithMiddleware(_assetDeletionCascadeMiddleware)
             .WithMiddleware(new AssetValidationMiddleware(_assetValidator))
+            .WithMiddleware(new AssetIdAllocationMiddleware(this))
             .WithMiddleware(new IdentifierMiddleware<Asset>());
 
         AppSettings = appSettingsRepository;

@@ -133,7 +133,7 @@ The order is the same in every helper: identifier first, repository last. The ta
 
 | Repository | Identifier | Domain layer | Validation | Cascade | Notes |
 |---|---|---|---|---|---|
-| Assets | yes | — | yes | **after** DOM delete (§6) | |
+| Assets | yes | Asset-ID allocation | yes | **after** DOM delete (§6) | Allocation runs before validation, so validation sees the allocated Asset ID (§7). |
 | Asset Classes, Ports (Data, Power), Device Types, Port Types, Connections, Cable Types, Reservations, Histories | yes | — | yes | — | |
 | Facility Management: Sites, Facilities, Floors, Rooms, Rows, Zones, Desks, Racks | yes | — | yes | — | |
 | Plan & Build Jobs | yes | Job-ID allocation | yes | — | Allocation runs before validation, so validation sees the allocated Job ID. |
@@ -267,6 +267,7 @@ sequenceDiagram
 
 | Domain | Middleware | Runs | Effect |
 |---|---|---|---|
+| Asset Management | Asset-ID allocation | before validation, on create and on the new subset of create-or-update, only when auto Asset ID is enabled | Assigns `{AssetClassName}-{sequence}` from the Asset Manager app settings to new Assets without an Asset ID; a supplied Asset ID is kept. One Asset in a bulk that needs an ID but has no usable Asset Class allocates nothing. Consumers preview with the non-reserving `PeekNextAssetId`. The lock is per process, so two DMAs can pick the same ID; the Asset ID uniqueness check then rejects the save. |
 | Plan & Build | Job-ID allocation | before validation, on create and on the new subset of create-or-update | Assigns the system-generated `JobID`. |
 | Plan & Build | Job validation, Job Type validation | write operations | Validators with an external-reference checker for Jobs. |
 | Properties | Cascade delete | **before** `next` on delete | Removes Property Value entries that reference the deleted Property. Constructor flag can turn it off. |
