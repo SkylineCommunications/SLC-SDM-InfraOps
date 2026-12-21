@@ -30,6 +30,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
             internal static FieldDescriptorID EnableAutoAssetId = SharedMappers.DomIds.SlcAsset_Management.Sections.AppSettings.EnableAutoAssetId;
             internal static FieldDescriptorID AssetIdNextSequence = SharedMappers.DomIds.SlcAsset_Management.Sections.AppSettings.AssetIdNextSequence;
             internal static FieldDescriptorID AssetIdIncrement = SharedMappers.DomIds.SlcAsset_Management.Sections.AppSettings.AssetIdIncrement;
-            internal static FieldDescriptorID AssetIdMinimumDigits = SharedMappers.DomIds.SlcAsset_Management.Sections.AppSettings.AssetIdMinimumDigits;        }
+            internal static FieldDescriptorID AssetIdMinimumDigits = SharedMappers.DomIds.SlcAsset_Management.Sections.AppSettings.AssetIdMinimumDigits;
+        }
     }
 }
