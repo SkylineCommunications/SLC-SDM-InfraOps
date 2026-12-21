@@ -365,21 +365,15 @@
         }
 
         /// <summary>
-        /// Validates destination rack position (pure logic, no data access).
+        /// Validates destination rack position.
         /// </summary>
-        public static bool IsDestinationRackPositionValid(Asset asset, AssetClass assetClass, out ValidationResult result)
+        internal static bool IsDestinationRackPositionValid(Asset asset, out ValidationResult result)
         {
             result = new ValidationResult();
 
             if (asset == null)
             {
                 result.AddFailReason(AssetValidationField.Asset, "Asset cannot be null.");
-                return result.IsValid;
-            }
-
-            if (assetClass == null)
-            {
-                result.AddFailReason(AssetValidationField.AssetClass, "Asset Class cannot be null.");
                 return result.IsValid;
             }
 
@@ -429,14 +423,6 @@
             {
                 result.AddFailReason(AssetValidationField.DestinationRackPosition,
                     "Rack Position must be greater than 0.");
-                return result.IsValid;
-            }
-
-            // Validate asset class has height (rack attachable)
-            if (assetClass.HeightU <= 0)
-            {
-                result.AddFailReason(AssetValidationField.AssetClass,
-                    "Asset Class must have a Height (U) greater than 0 to be attached to a Rack.");
                 return result.IsValid;
             }
 
@@ -802,6 +788,7 @@
         /// <summary>
         /// The states in which the location of an existing asset can be edited.
         /// Single source of truth for <see cref="CanEditLocation"/>; build query filters from it as an allow-list so new states stay excluded by default.
+        /// Disposed is excluded: the DOM behavior makes the Location fields read-only there.
         /// </summary>
         public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> LocationEditableStates { get; } = Array.AsReadOnly(new[]
         {
@@ -809,17 +796,13 @@
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InPlanning,
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.BuildPlanReady,
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair,
-            SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed,
         });
 
         /// <summary>
-        /// The states in which an existing asset can be assigned to a rack: the location-editable states, except Disposed (a disposed asset is not placed anywhere).
+        /// The states in which an existing asset can be assigned to a rack: the same as <see cref="LocationEditableStates"/>.
         /// Build asset pickers from it as an allow-list so new states stay excluded by default.
         /// </summary>
-        public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> RackAssignableStates { get; } = Array.AsReadOnly(
-            LocationEditableStates
-                .Where(state => state != SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
-                .ToArray());
+        public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> RackAssignableStates { get; } = LocationEditableStates;
 
         /// <summary>
         /// Checks if the asset is in a state where location can be edited.

@@ -93,6 +93,13 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Models
         }
 
         /// <summary>
+        /// Per-instance switches read by the validation pipeline. Set by the library only, around one save.
+        /// </summary>
+        [JsonIgnore]
+        [SdmIgnore]
+        internal AssetSaveFlags SaveFlags { get; set; }
+
+        /// <summary>
         /// Gets or sets the current status of the asset.
         /// </summary>
         [SdmIgnore]

@@ -91,5 +91,10 @@
             clone._fieldHandler = _fieldHandler?.Clone();
             return clone;
         }
+
+        internal void RestoreChangeTracking(ChangeTrackingBase snapshot)
+        {
+            _fieldHandler = snapshot._fieldHandler?.Clone();
+        }
     }
 }
