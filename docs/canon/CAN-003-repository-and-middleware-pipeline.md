@@ -179,8 +179,36 @@ Conventions that hold for every module [Certain]:
 | V5 | Numeric bounds use `NumericValidators.ValidateNonNegative / ValidatePositive / ValidateRange` with generated messages (`"The {field} cannot be negative."`, `"The {field} must be between {min} and {max}."`). Optional numerics are skipped when `HasValue` is false. | `NumericValidators` |
 | V6 | FK presence uses `ReferenceValidationHelper.AddRequiredReference` (`"{target} is required."`) and existence `AddMissingReference` (`"Referenced {target} '{id}' does not exist."`). | `ReferenceValidationHelper` |
 | V7 | Delete is not validated unless the validator overrides `ValidateBulkForDelete`; those overrides are in-use guards only. | `ValidatorBase<T>` |
-| V8 | Asset and Asset Class validate status transitions in their repositories, not in middleware. The public `ValidateTransition` pre-check uses the same state-machine tables; Asset also checks entry requirements along the path. Same-state requests skip transition validation and execution. For a real transition the repository requires a `TransitionValidatorBase<T, TState>`; the API helper wires it on fresh repositories, and a raw repository without one rejects the transition but still supports CRUD. Asset `UpdateAndTransitionTo` validates rules once before updating through middleware, then checks the updated Asset's path before executing privately. A failure after the update can leave the edit persisted. Asset Class → Deprecated is blocked while non-Disposed Assets use it; Asset → Disposed is blocked while other Assets are in, or moving into, its holders. Missing dependency-query context produces a distinct validation reason rather than reporting a dependency that could not be verified. | state machine, `AssetTransitionValidator`, `TransitionValidatorBase`, `TransitionValidator` property |
+| V8 | Asset and Asset Class validate status transitions in their repositories, not in middleware. The public `ValidateTransition` pre-check uses the same state-machine tables; Asset also checks entry requirements along the path. Same-state requests skip transition validation and execution. For a real transition the repository requires a `TransitionValidatorBase<T, TState>`; the API helper wires it on fresh repositories, and a raw repository without one rejects the transition but still supports CRUD. Asset `UpdateAndTransitionTo` checks transition rules before updating through middleware, then rechecks the transition as required by the selected path. A failure after the update can leave the edit persisted. Asset Class → Deprecated is blocked while non-Disposed Assets use it; Asset → Disposed is blocked while other Assets are in, or moving into, its holders. Missing dependency-query context produces a distinct validation reason rather than reporting a dependency that could not be verified. | state machine, `AssetTransitionValidator`, `TransitionValidatorBase`, `TransitionValidator` property |
 | V9 | Single-entity "is this id free" helpers (`IsRackIdValid(string)`, `IsAssetClassNameValid(string)` …) exist for real-time UI checks; they issue one query per call and are not used by the bulk path. | `*Validator` |
+
+For an Asset entering In Transit through `TransitionTo`, a nonempty destination is required. Before any
+write, SDM temporarily applies the proposed destination and In Transit state to the Asset after reverting
+pending edits, and runs the same update validator used for saving the destination, including reference
+existence, rack bounds and holder compatibility. The Asset's original state and destination tracking are
+restored before the transition. Prevalidation uses the values loaded by the caller, which may be stale.
+Destinations are tentative: these checks do not reject occupied rack space, occupied holder slots or
+reservations. Entry forces the destination checks even when its values are unchanged, both before the
+transition and when saving through middleware. The preflight is a snapshot, not a reservation or an
+atomic guarantee.
+
+For entry through `UpdateAndTransitionTo`, SDM sets the proposed destination aside, updates the other
+fields in the source state, then applies the destination and calls `TransitionTo`. The entry preflight
+therefore sees the updated Asset. If destination validation or a later step fails, the first update may
+already be persisted. A write that throws may also have committed; re-read before retrying.
+
+The transition and destination update are separate writes. If the update fails, the transition may
+already be persisted; the exception instructs the caller to re-read before retrying. Other pending edits
+remain unsaved on the returned Asset. Same-state `TransitionTo` requests remain no-ops; destination
+updates while already In Transit use the normal update path. When leaving In Transit, the proposed
+destination becomes the actual location and pending actual-location edits are discarded; Not Available
+clears both. Exit preflight validates the target state with the proposed destination as the actual
+location and the destination cleared. It forces location checks again when saving, including actual
+location references when the save occurs before leaving In Transit. This applies even when the proposed
+destination matches the original location; other unchanged fields are not forced. Recovery after partial
+failure is best-effort. `UpdateAndTransitionTo` still
+validates and saves its other pending edits and the destination first, even when exiting to Not Available;
+that update may remain persisted if exit fails.
 
 Rules that apply when adding or changing a validated field:
 

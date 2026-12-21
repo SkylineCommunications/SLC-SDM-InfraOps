@@ -230,7 +230,7 @@
                 SlcAsset_Management.Behaviors.Asset_Behavior.TransitionsEnum.Installed_To_Inservice,
             },
 
-            [(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InService, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair)] = new List<SlcAsset_Management.Behaviors.Asset_Behavior.TransitionsEnum> { SlcAsset_Management.Behaviors.Asset_Behavior.TransitionsEnum.Intransit_To_Inrepair },
+            [(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InTransit, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair)] = new List<SlcAsset_Management.Behaviors.Asset_Behavior.TransitionsEnum> { SlcAsset_Management.Behaviors.Asset_Behavior.TransitionsEnum.Intransit_To_Inrepair },
 
             #endregion
 

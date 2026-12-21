@@ -784,6 +784,7 @@
         /// <summary>
         /// The states in which the location of an existing asset can be edited.
         /// Single source of truth for <see cref="CanEditLocation"/>; build query filters from it as an allow-list so new states stay excluded by default.
+        /// Disposed is excluded: the DOM behavior makes the Location fields read-only there.
         /// </summary>
         public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> LocationEditableStates { get; } = Array.AsReadOnly(new[]
         {
@@ -791,17 +792,13 @@
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InPlanning,
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.BuildPlanReady,
             SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair,
-            SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed,
         });
 
         /// <summary>
-        /// The states in which an existing asset can be assigned to a rack: the location-editable states, except Disposed (a disposed asset is not placed anywhere).
+        /// The states in which an existing asset can be assigned to a rack: the same as <see cref="LocationEditableStates"/>.
         /// Build asset pickers from it as an allow-list so new states stay excluded by default.
         /// </summary>
-        public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> RackAssignableStates { get; } = Array.AsReadOnly(
-            LocationEditableStates
-                .Where(state => state != SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
-                .ToArray());
+        public static IReadOnlyCollection<SharedMappers.DomIds.SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum> RackAssignableStates { get; } = LocationEditableStates;
 
         /// <summary>
         /// Checks if the asset is in a state where location can be edited.

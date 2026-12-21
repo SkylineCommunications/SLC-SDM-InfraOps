@@ -19,7 +19,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     /// Validates asset and reservation placement.
     /// Optimized for bulk operations - loads parent assets and racks once.
     /// </summary>
-    public class PlacementValidator
+    internal class PlacementValidator
     {
         private readonly SdmEntityLoader _entityLoader;
 
@@ -156,16 +156,20 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
 
         // The Asset Class drives the Hierarchy Role and the height, so changing it re-triggers placement validation.
         private static bool ShouldValidateHolder(Asset asset) =>
-            asset.ShouldValidateAny(asset.Location.ParentAssetField, asset.Location.HolderNumberField, asset.AssetClassIdField);
+            asset.SaveFlags.HasFlag(AssetSaveFlags.ForceActualLocationValidation)
+            || asset.ShouldValidateAny(asset.Location.ParentAssetField, asset.Location.HolderNumberField, asset.AssetClassIdField);
 
         private static bool ShouldValidateRack(Asset asset) =>
-            asset.ShouldValidateAny(asset.Location.RackIdField, asset.Location.RackPositionField, asset.Location.SideField, asset.AssetClassIdField);
+            asset.SaveFlags.HasFlag(AssetSaveFlags.ForceActualLocationValidation)
+            || asset.ShouldValidateAny(asset.Location.RackIdField, asset.Location.RackPositionField, asset.Location.SideField, asset.AssetClassIdField);
 
         private static bool ShouldValidateDestinationHolder(Asset asset) =>
-            asset.ShouldValidateAny(asset.DestinationLocation.ParentAssetField, asset.DestinationLocation.HolderNumberField, asset.AssetClassIdField);
+            asset.SaveFlags.HasFlag(AssetSaveFlags.ForceDestinationLocationValidation)
+            || asset.ShouldValidateAny(asset.DestinationLocation.ParentAssetField, asset.DestinationLocation.HolderNumberField, asset.AssetClassIdField);
 
         private static bool ShouldValidateDestinationRack(Asset asset) =>
-            asset.ShouldValidateAny(asset.DestinationLocation.RackIdField, asset.DestinationLocation.RackPositionField, asset.DestinationLocation.SideField, asset.AssetClassIdField);
+            asset.SaveFlags.HasFlag(AssetSaveFlags.ForceDestinationLocationValidation)
+            || asset.ShouldValidateAny(asset.DestinationLocation.RackIdField, asset.DestinationLocation.RackPositionField, asset.DestinationLocation.SideField, asset.AssetClassIdField);
 
         /// <summary>
         /// Builds placement context - loads all affected parent assets and racks once.
