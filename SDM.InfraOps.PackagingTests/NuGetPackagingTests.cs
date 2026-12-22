@@ -25,6 +25,7 @@
             typeof(Skyline.DataMiner.SDM.AssetRepository_Extensions).Assembly,       // SDM.AssetManagement.Common
             typeof(Skyline.DataMiner.SDM.JobTypeDomRepository_Extensions).Assembly,     // SDM.PlanAndBuild.Common
             typeof(Skyline.DataMiner.SDM.InfraOps.Orchestration.InfraOpsApiComposition).Assembly,
+            typeof(Skyline.DataMiner.SDM.DiscoveryScanDomRepository_Extensions).Assembly, // SDM.NetworkDiscovery.Common
         ];
 
         [TestMethod]
@@ -46,7 +47,7 @@
         }
 
         [TestMethod]
-        public void AllFiveCommonAssembliesShouldBeDistinct()
+        public void AllCommonAssembliesShouldBeDistinct()
         {
             var names = CommonAssemblies.Select(a => a.GetName().Name).ToList();
             var distinct = names.Distinct().ToList();
@@ -54,7 +55,7 @@
             CollectionAssert.AreEquivalent(
                 distinct,
                 names,
-                "Expected 5 distinct assemblies but got duplicates. Check ProjectReference anchors.");
+                "Expected distinct assemblies but got duplicates. Check ProjectReference anchors.");
         }
     }
 }
