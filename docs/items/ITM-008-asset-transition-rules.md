@@ -54,6 +54,12 @@ Full solution build and test results are recorded in [ITM-007](ITM-007-transitio
 
 Verification: `dotnet build .\SLC-SDM-InfraOps.slnx --no-restore` succeeded. `dotnet test .\SLC-SDM-InfraOps.slnx --no-build --no-restore` reported 2,585 passed, 12 skipped, 0 failed.
 
+## Shelf concept merge with `custom/HIS` (310997, PR #47)
+
+**Status: Done.** Placement validation keeps the Shelf rules on top of the batched class and device type loading from `custom/HIS`. Loaded parent assets are part of that preload, because the Shelf checks read the parent's class and device type. Tests from both branches are kept.
+
+Verification: `dotnet build .\SLC-SDM-InfraOps.slnx` succeeded. `dotnet test .\SLC-SDM-InfraOps.slnx --no-build --no-restore` reported 2,731 passed, 12 skipped, 0 failed.
+
 ## Out of scope
 
 - New rules for other target states or other entities.

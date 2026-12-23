@@ -21,7 +21,7 @@
         /// Initializes a new instance of the <see cref="CableTypeValidator"/> class.
         /// </summary>
         /// <param name="entityLoader">The entity loader for querying cable types.</param>
-        public CableTypeValidator(SdmEntityLoader entityLoader)
+        internal CableTypeValidator(SdmEntityLoader entityLoader)
         {
             _entityLoader = entityLoader ?? throw new ArgumentNullException(nameof(entityLoader));
         }

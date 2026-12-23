@@ -59,45 +59,6 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
-        public void DestinationRackPosition_WithNullAssetClass_ShouldFail()
-        {
-            var asset = new Asset
-            {
-                DestinationLocation =
-                {
-                    RackId = new SdmObjectReference<Rack>(Guid.NewGuid().ToString()),
-                    RackPosition = 1,
-                    Side = SlcAsset_Management.Enums.SideEnum.Front,
-                },
-            };
-
-            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, null, out var result);
-
-            isValid.Should().BeFalse();
-            result.FailureReasons.Should().Contain(reason => reason.ToString().Contains("Asset Class cannot be null."));
-        }
-
-        [TestMethod]
-        public void DestinationRackPosition_WithNonRackUnitAssetClass_ShouldFail()
-        {
-            var asset = new Asset
-            {
-                DestinationLocation =
-                {
-                    RackId = new SdmObjectReference<Rack>(Guid.NewGuid().ToString()),
-                    RackPosition = 1,
-                    Side = SlcAsset_Management.Enums.SideEnum.Front,
-                },
-            };
-            var assetClass = new AssetClass { HeightU = 0 };
-
-            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, assetClass, out var result);
-
-            isValid.Should().BeFalse();
-            result.FailureReasons.Should().Contain(reason => reason.ToString().Contains("Asset Class must have a Height (U) greater than 0 to be attached to a Rack."));
-        }
-
-        [TestMethod]
         public void DestinationLocationChange_WithNonTransitState_ShouldFail()
         {
             var asset = new Asset
@@ -506,7 +467,7 @@ namespace SDM.AssetManagement.Tests.Assets
         [TestMethod]
         public void DestinationRackPosition_WithNullAsset_ShouldFail()
         {
-            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(null, new AssetClass { HeightU = 1 }, out var result);
+            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(null, out var result);
 
             isValid.Should().BeFalse();
             result.IsValid.Should().BeFalse();
@@ -525,9 +486,7 @@ namespace SDM.AssetManagement.Tests.Assets
                     Side = SlcAsset_Management.Enums.SideEnum.Front,
                 },
             };
-            var assetClass = new AssetClass { HeightU = 1 };
-
-            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, assetClass, out var result);
+            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, out var result);
 
             isValid.Should().BeTrue();
             result.IsValid.Should().BeTrue();
@@ -544,9 +503,7 @@ namespace SDM.AssetManagement.Tests.Assets
                     RackPosition = 5,
                 },
             };
-            var assetClass = new AssetClass { HeightU = 1 };
-
-            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, assetClass, out var result);
+            var isValid = AssetValidationHandler.IsDestinationRackPositionValid(asset, out var result);
 
             isValid.Should().BeFalse();
             result.TryGetFailReason(AssetValidationHandler.AssetValidationField.DestinationRackPosition, out var reason).Should().BeTrue();
@@ -570,7 +527,7 @@ namespace SDM.AssetManagement.Tests.Assets
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InRepair, true, DisplayName = "In Repair")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.InPlanning, true, DisplayName = "In Planning")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.BuildPlanReady, true, DisplayName = "Build Plan Ready")]
-        [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed, true, DisplayName = "Disposed")]
+        [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed, false, DisplayName = "Disposed")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable, false, DisplayName = "Not Available")]
         [DataRow(SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Installed, false, DisplayName = "Installed")]
         public void CanEditLocation_ForExistingAssetInState_ShouldReturnExpected(
@@ -598,7 +555,7 @@ namespace SDM.AssetManagement.Tests.Assets
         }
 
         [TestMethod]
-        public void RackAssignableStates_ShouldBeLocationEditableStatesWithoutDisposed()
+        public void RackAssignableStates_ShouldMatchLocationEditableStates()
         {
             AssetValidationHandler.RackAssignableStates.Should().BeEquivalentTo(new[]
             {
