@@ -8,6 +8,8 @@
     using SDM.AssetManagement.Tests.Setup;
     using SharedCommonLibrary.AssetManagement.State_Management;
     using SharedMappers.DomIds;
+    using Skyline.DataMiner.Net.Apps.DataMinerObjectModel;
+    using Skyline.DataMiner.Net.Sections;
     using Skyline.DataMiner.Net.Messages.SLDataGateway;
     using Skyline.DataMiner.SDM;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
@@ -2393,6 +2395,391 @@
             // Assert
             act.Should().Throw<Exception>()
                 .WithMessage("*Device Type must have a Hierarchy Role*");
+        }
+
+        [TestMethod]
+        public void Update_ShelfAssetAndClassCannotIntroduceDuplicateSlotNumbers()
+        {
+            var shelfClass = CreateShelfClass(2);
+            var shelf = CreateShelf(shelfClass, 1);
+            shelfClass.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card });
+            shelfClass.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan });
+            shelf.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan });
+
+            Action updateAsset = () => Helper.AssetManagement.Assets.Update(shelf);
+            Action updateClass = () => Helper.AssetManagement.AssetClasses.Update(shelfClass);
+            updateAsset.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+            updateClass.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+        }
+
+        [TestMethod]
+        public void Update_LegacyShelfDuplicateSlots_AllowsLabelEditButNotAnotherDuplicate()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1, 2);
+            var dom = new DomHelper(((TestApiHelper)Helper).Connection.HandleMessages, SlcAsset_Management.ModuleId);
+            var filter = DomInstanceExposers.Id.Equal(Guid.Parse(shelf.Identifier));
+            var instance = dom.DomInstances.Read(filter).Single();
+            var slot = instance.Sections.Single(section =>
+                section.SectionDefinitionID.Equals(AssetDomMapper.Holders.SectionDefinitionId)
+                && section.GetValue<long>(AssetDomMapper.Holders.SlotNumber).Value == 2);
+            slot.AddOrUpdateValue<long>(AssetDomMapper.Holders.SlotNumber, 1);
+            slot.AddOrUpdateValue<string>(AssetDomMapper.Holders.HierarchyRole,
+                SlcAsset_Management.Enums.Hierarchyrole.ToValue(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan));
+            dom.DomInstances.Update(instance);
+
+            var legacy = Helper.AssetManagement.Assets.ReadByIdentifier(shelf.Identifier);
+            legacy.Holders.Single(holder => holder.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Fan).Label = "Rear bay";
+            Helper.AssetManagement.Assets.Update(legacy);
+            legacy = Helper.AssetManagement.Assets.ReadByIdentifier(shelf.Identifier);
+            ShelfPlacement.DuplicateSlotNumbers(legacy.Holders).Should().Equal(1L);
+            legacy.Holders.Should().Contain(holder => holder.Label == "Rear bay");
+
+            legacy.Holders.Add(new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card });
+            Action act = () => Helper.AssetManagement.Assets.Update(legacy);
+            act.Should().Throw<Exception>().WithMessage("*Shelf holders must have distinct slot numbers*");
+        }
+
+        [TestMethod]
+        public void ShelfPlacement_ReportsLegacyDuplicateAndCountsThatSlotOnlyOnce()
+        {
+            var holders = new[]
+            {
+                new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Card },
+                new AssetHolder { SlotNumber = 1, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.Fan },
+                new AssetHolder { SlotNumber = 2 },
+            };
+            var placement = new Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement(holders, new long?[] { 1, 1, 9 });
+
+            placement.TotalSlots.Should().Be(2);
+            placement.OccupiedSlots.Should().Be(1);
+            placement.AvailableSlots.Should().Equal(2L);
+            placement.CountOccupiedAfterPlacement(new long?[] { 1 }, 1).Should().Be(1);
+            placement.GetMoveProblem(1, 2, null, true).Should().Contain("already occupied");
+            placement.GetMoveProblem(2, 2, null, false).Should().BeNull();
+            placement.GetMoveProblem(2, 2, 3, false).Should().Contain("too tall");
+            Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement.DuplicateSlotNumbers(holders).Should().Equal(1L);
+            Skyline.DataMiner.SDM.AssetManagement.Validation.ShelfPlacement.FindNewDuplicate(holders, holders).Should().BeNull();
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_WithAnyOrNoHierarchyRole_ShouldPass()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1, 2);
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var noRoleClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.None);
+
+            Action act = () =>
+            {
+                Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-CARD", cardClass, shelf, 1));
+                Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-NOROLE", noRoleClass, shelf, 2));
+            };
+
+            act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_WithOccupiedSlotAndDifferentRole_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-OCC-1", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+
+            Action act = () => Helper.AssetManagement.Assets.Create(
+                NewChildAsset("SHELF-OCC-2", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan), shelf, 1));
+
+            act.Should().Throw<Exception>().WithMessage("*Holder Number '1' is already occupied*");
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_BatchWithSameSlotAndDifferentRoles_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var batch = new[]
+            {
+                NewChildAsset("SHELF-BATCH-1", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1),
+                NewChildAsset("SHELF-BATCH-2", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan), shelf, 1),
+            };
+
+            Action act = () => Helper.AssetManagement.Assets.Create(batch);
+
+            act.Should().Throw<Exception>().WithMessage("*conflicts with another asset in the same batch*");
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_WithMissingSlot_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(
+                NewChildAsset("SHELF-NOSLOT", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 5));
+
+            act.Should().Throw<Exception>().WithMessage("*Parent Shelf does not have a holder slot '5'*");
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_WithSide_ShouldPass()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var child = NewChildAsset("SHELF-SIDE", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1);
+            child.Location.Side = SlcAsset_Management.Enums.SideEnum.Front;
+
+            Action act = () => Helper.AssetManagement.Assets.Create(child);
+
+            act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void Create_UnderNonShelfParent_WithSide_ShouldFail()
+        {
+            var parent = CreateParentWithHolders((1, SlcAsset_Management.Enums.HierarchyRoleEnum.Card));
+            var child = NewChildAsset("NONSHELF-SIDE", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), parent, 1);
+            child.Location.Side = SlcAsset_Management.Enums.SideEnum.Front;
+
+            Action act = () => Helper.AssetManagement.Assets.Create(child);
+
+            act.Should().Throw<Exception>().WithMessage("*Rack Side can only be set under a Parent Asset when the parent is a Shelf*");
+        }
+
+        [TestMethod]
+        public void Create_WithSideAndNoParentOrRack_ShouldFail()
+        {
+            var asset = new Asset
+            {
+                AssetID = $"SIDE-ONLY-{Guid.NewGuid():N}",
+                Name = $"Side Only {Guid.NewGuid():N}",
+                AssetClassId = new SdmObjectReference<AssetClass>(testAssetClass.Identifier),
+                Location = { Side = SlcAsset_Management.Enums.SideEnum.Front },
+            };
+
+            Action act = () => Helper.AssetManagement.Assets.Create(asset);
+
+            act.Should().Throw<Exception>().WithMessage("*Rack Side cannot be set when there is no Rack*");
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_WithChildTallerThanShelf_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(1), 1);
+            var tallClass = CreateShelfClass(2);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-TALL", tallClass, shelf, 1));
+
+            act.Should().Throw<Exception>().WithMessage("*cannot exceed the Height of the parent Shelf*");
+        }
+
+        [TestMethod]
+        public void Create_NestedShelfUnderShelf_ShouldPass()
+        {
+            var outer = CreateShelf(CreateShelfClass(2), 1);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-NESTED", CreateShelfClass(1), outer, 1));
+
+            act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void Update_ShelfUnderItsOwnDescendant_ShouldFail()
+        {
+            var outerClass = CreateShelfClass(1);
+            var outer = CreateShelf(outerClass, 1);
+            var inner = Helper.AssetManagement.Assets.Create(WithHolders(NewChildAsset("SHELF-INNER", outerClass, outer, 1), 1));
+
+            outer.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available;
+            outer.Location.ParentAsset = new SdmObjectReference<Asset>(inner.Identifier);
+            outer.Location.HolderNumber = 1;
+
+            Action act = () => Helper.AssetManagement.Assets.Update(outer);
+
+            act.Should().Throw<Exception>().WithMessage("*Parent Asset cannot be the asset itself or one of its descendants*");
+        }
+
+        [TestMethod]
+        public void Create_InTransitToShelf_WithAnyRole_ShouldPass()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(
+                NewInTransitAsset("SHELF-DEST", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan), shelf, 1));
+
+            act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void Create_UnderShelf_AllowsTwentyAncestorsButRejectsTwentyOne()
+        {
+            var shelfClass = CreateShelfClass(1);
+            var parent = CreateShelf(shelfClass, 1);
+            for (int i = 1; i <= 20; i++)
+            {
+                parent = Helper.AssetManagement.Assets.Create(WithHolders(NewChildAsset($"SHELF-DEPTH-{i}", shelfClass, parent, 1), 1));
+            }
+
+            Action act = () => Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-DEPTH-21", shelfClass, parent, 1));
+            act.Should().Throw<Exception>().WithMessage("*deeper than 20 levels*");
+        }
+
+        [TestMethod]
+        public void Create_InTransitToSameShelfSlot_AllowsOverlappingPlansWithoutReservingSlot()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var cardClass = CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card);
+            var first = Helper.AssetManagement.Assets.Create(NewInTransitAsset("SHELF-PLAN-FIRST", cardClass, shelf, 1));
+            var second = Helper.AssetManagement.Assets.Create(NewInTransitAsset("SHELF-PLAN-SECOND", cardClass, shelf, 1));
+            var placed = Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-PLACED", cardClass, shelf, 1));
+
+            first.DestinationLocation.HolderNumber.Should().Be(1);
+            second.DestinationLocation.HolderNumber.Should().Be(1);
+            placed.Location.HolderNumber.Should().Be(1);
+        }
+
+        [TestMethod]
+        public void Create_InTransitToShelf_WithMissingSlot_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(
+                NewInTransitAsset("SHELF-DEST-NOSLOT", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Fan), shelf, 7));
+
+            act.Should().Throw<Exception>().WithMessage("*Destination Parent Shelf does not have a holder slot '7'*");
+        }
+
+        [TestMethod]
+        public void Create_WithRackAndParentAsset_ShouldStillFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var child = NewChildAsset("SHELF-RACK-AND-PARENT", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1);
+            child.Location.RackId = new SdmObjectReference<Rack>(GetBottomRack().Identifier);
+
+            Action act = () => Helper.AssetManagement.Assets.Create(child);
+
+            act.Should().Throw<Exception>();
+        }
+
+        [TestMethod]
+        public void Delete_ShelfWithChildren_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-DEL-CHILD", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+            shelf.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable;
+
+            Action act = () => Helper.AssetManagement.Assets.Delete(shelf);
+
+            act.Should().Throw<Exception>().WithMessage("*Shelf still holds child assets*");
+        }
+
+        [TestMethod]
+        public void Delete_ShelfTogetherWithItsChildren_ShouldPass()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            var child = Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-DEL-BATCH", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+            shelf.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable;
+            child.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable;
+
+            Action act = () => Helper.AssetManagement.Assets.Delete(new[] { shelf, child });
+
+            act.Should().NotThrow();
+        }
+
+        [TestMethod]
+        public void TransitionTo_Disposed_ShelfWithChildren_ShouldFail()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-TRANS-CHILD", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(
+                shelf,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            act.Should().Throw<AssetTransitionValidationException>()
+                .Which.ValidationResult.FailureReasons.Values.Should().Contain(v => v.Contains("Asset cannot be disposed"));
+        }
+
+        [TestMethod]
+        public void ValidateTransition_Disposed_ShelfWithChildren_ShouldReturnInvalidWithoutThrowing()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-VALTRANS-CHILD", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+
+            var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
+                shelf,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            result.IsValid.Should().BeFalse();
+            result.GetCombinedFailureReasons(";").Should().Contain("Asset cannot be disposed");
+        }
+
+        [TestMethod]
+        public void ValidateTransition_NotAvailable_ShelfWithChildren_ShouldReturnInvalid()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+            Helper.AssetManagement.Assets.Create(NewChildAsset("SHELF-NOTAVAILABLE-CHILD", CreateAssetClassWithRole(SlcAsset_Management.Enums.HierarchyRoleEnum.Card), shelf, 1));
+            shelf.State = SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Available;
+
+            var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
+                shelf,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable);
+
+            result.IsValid.Should().BeFalse();
+            result.GetCombinedFailureReasons(";").Should().Contain("Shelf still holds child assets");
+        }
+
+        [TestMethod]
+        public void ValidateTransition_Disposed_EmptyShelf_ShouldReturnValid()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+
+            var result = Helper.AssetManagement.AssetValidator.ValidateTransition(
+                shelf,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            result.IsValid.Should().BeTrue(result.GetCombinedFailureReasons(";"));
+        }
+
+        [TestMethod]
+        public void TransitionTo_Disposed_EmptyShelf_ShouldPass()
+        {
+            var shelf = CreateShelf(CreateShelfClass(2), 1);
+
+            Action act = () => Helper.AssetManagement.Assets.TransitionTo(
+                shelf,
+                SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed);
+
+            act.Should().NotThrow();
+        }
+
+        private AssetClass CreateShelfClass(long heightU)
+        {
+            var deviceType = Helper.TestData.DeviceTypes.First(dt => dt.HierarchyInfo.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf);
+
+            return Helper.AssetManagement.AssetClasses.Create(new AssetClass
+            {
+                Manufacturer = SDM.AssetManagement.Tests.Setup.PeopleApiMock.NewManufacturer(),
+                Name = $"Shelf asset class {Guid.NewGuid():N}",
+                DeviceTypeId = new SdmObjectReference<DeviceType>(deviceType.Identifier),
+                State = SlcAsset_Management.Behaviors.Asset_Class_Behavior.StatusesEnum.Active,
+                Height = 4.45 * heightU,
+                Width = 10,
+                Depth = 1,
+                HeightU = heightU,
+                Weight = 1,
+            });
+        }
+
+        private Asset CreateShelf(AssetClass shelfClass, params long[] slots)
+        {
+            return Helper.AssetManagement.Assets.Create(WithHolders(new Asset
+            {
+                AssetID = $"SHELF-{Guid.NewGuid():N}",
+                Name = $"Shelf {Guid.NewGuid():N}",
+                AssetClassId = new SdmObjectReference<AssetClass>(shelfClass.Identifier),
+            }, slots));
+        }
+
+        private static Asset WithHolders(Asset asset, params long[] slots)
+        {
+            asset.Holders = slots
+                .Select(s => new AssetHolder { SlotNumber = s, HierarchyRole = SlcAsset_Management.Enums.HierarchyRoleEnum.None })
+                .ToList();
+            return asset;
         }
 
         [TestMethod]

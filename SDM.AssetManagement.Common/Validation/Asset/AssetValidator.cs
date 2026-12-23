@@ -10,6 +10,7 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
     using Skyline.DataMiner.SDM.AssetManagement.Common.Exceptions;
     using Skyline.DataMiner.SDM.AssetManagement.Common.Validation;
     using Skyline.DataMiner.SDM.Common.Services;
+    using Skyline.DataMiner.SDM.Extensions;
     using Skyline.DataMiner.Utils.InfraOps.SharedCommonLibrary.Validations;
 
     /// <summary>
@@ -93,6 +94,16 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
         protected override ValidationResult ValidateTransitionRules(Asset entity, SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum newState)
         {
             var result = new ValidationResult();
+
+            if (newState == SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.NotAvailable)
+            {
+                if (GetShelvesWithChildren(new List<Asset> { entity }, new HashSet<string>()).Contains(entity.Identifier ?? string.Empty))
+                {
+                    result.AddFailReason(AssetValidationHandler.AssetValidationField.Asset, ShelfHasChildrenMessage);
+                }
+
+                return result;
+            }
 
             if (newState != SlcAsset_Management.Behaviors.Asset_Behavior.StatusesEnum.Disposed)
             {
@@ -196,7 +207,80 @@ namespace Skyline.DataMiner.SDM.AssetManagement.Validation
                 }
             }
 
+            // Children deleted in the same batch do not block their Shelf.
+            var batchIds = new HashSet<string>(assets.Select(a => a.Identifier).Where(id => !string.IsNullOrWhiteSpace(id)));
+            var shelvesWithChildren = GetShelvesWithChildren(assets, batchIds);
+
+            for (int idx = 0; idx < assets.Count; idx++)
+            {
+                if (shelvesWithChildren.Contains(assets[idx].Identifier ?? string.Empty))
+                {
+                    results[idx].AddFailReason(
+                        AssetValidationHandler.AssetValidationField.ParentAsset,
+                        ShelfHasChildrenMessage);
+                }
+            }
+
             return results;
+        }
+
+        private const string ShelfHasChildrenMessage = "Shelf still holds child assets. Remove them first.";
+
+        private HashSet<string> GetShelvesWithChildren(List<Asset> assets, HashSet<string> excludedChildIds)
+        {
+            var shelfIds = new HashSet<string>();
+
+            var assetClassIds = assets
+                .Where(a => a?.AssetClassId != null && a.AssetClassId.HasValue() && !string.IsNullOrWhiteSpace(a.Identifier))
+                .Select(a => a.AssetClassId.Identifier)
+                .Distinct()
+                .ToList();
+
+            if (!assetClassIds.Any())
+            {
+                return shelfIds;
+            }
+
+            var assetClasses = _entityLoader.GetAssetClassesByDomIds(assetClassIds);
+            var deviceTypeIds = assetClasses
+                .Where(ac => ac.DeviceTypeId != null && ac.DeviceTypeId.HasValue())
+                .Select(ac => ac.DeviceTypeId.Identifier)
+                .Distinct()
+                .ToList();
+
+            var shelfDeviceTypeIds = _entityLoader.GetDeviceTypesByDomIds(deviceTypeIds)
+                .Where(dt => dt.HierarchyInfo?.HierarchyRole == SlcAsset_Management.Enums.HierarchyRoleEnum.Shelf)
+                .Select(dt => dt.Identifier)
+                .ToHashSet();
+
+            var shelfAssetClassIds = assetClasses
+                .Where(ac => ac.DeviceTypeId != null && ac.DeviceTypeId.HasValue() && shelfDeviceTypeIds.Contains(ac.DeviceTypeId.Identifier))
+                .Select(ac => ac.Identifier)
+                .ToHashSet();
+
+            var shelfAssetIds = assets
+                .Where(a => a?.AssetClassId != null && a.AssetClassId.HasValue() && shelfAssetClassIds.Contains(a.AssetClassId.Identifier))
+                .Select(a => a.Identifier)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct()
+                .ToList();
+
+            if (!shelfAssetIds.Any())
+            {
+                return shelfIds;
+            }
+
+            foreach (var child in _entityLoader.GetChildAssetsByParentIds(shelfAssetIds))
+            {
+                if (!excludedChildIds.Contains(child.Identifier ?? string.Empty)
+                    && child.Location?.ParentAsset != null
+                    && child.Location.ParentAsset.HasValue())
+                {
+                    shelfIds.Add(child.Location.ParentAsset.Identifier);
+                }
+            }
+
+            return shelfIds;
         }
 
     }
